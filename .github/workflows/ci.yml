@@ -1,4 +1,4 @@
-# sync-sha: 9a215d9777bff203ac9252b49e503724b0c62aa4a91e8ce64cf7f4e8701c96d4
+# sync-sha: 2b6d09c7ebadf4d81d86c83539436c997174a76cc0184759753af87c43865c92
 name: CI
 
 # Single entry point for the PR suite. The seven checks below used to be
@@ -83,7 +83,7 @@ jobs:
     name: Fuzzing
     permissions:
       contents: read
-    uses: ./.github/workflows/fuzzing.yml
+    uses: ./.github/workflows/fuzzing.yml # zizmor: ignore[self-repository] -- actionlint rejects $/
 
   # --- lane B --------------------------------------------------------------
   # asan.yml previously carried its own paths: filter (src/**, ci/t/**,
@@ -94,6 +94,7 @@ jobs:
   changes:
     name: Detect relevant changes
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
     outputs:
@@ -141,7 +142,7 @@ jobs:
     if: ${{ needs.changes.outputs.code == 'true' }}
     permissions:
       contents: read
-    uses: ./.github/workflows/asan.yml
+    uses: ./.github/workflows/asan.yml # zizmor: ignore[self-repository] -- actionlint rejects $/
 
   valgrind:
     name: Valgrind
@@ -149,7 +150,7 @@ jobs:
     if: ${{ !cancelled() }}
     permissions:
       contents: read
-    uses: ./.github/workflows/valgrind.yml
+    uses: ./.github/workflows/valgrind.yml # zizmor: ignore[self-repository] -- actionlint rejects $/
 
   security-scanners:
     name: Security scanners
@@ -160,14 +161,14 @@ jobs:
     if: ${{ !cancelled() }}
     permissions:
       contents: read
-    uses: ./.github/workflows/security-scanners.yml
+    uses: ./.github/workflows/security-scanners.yml # zizmor: ignore[self-repository] -- actionlint rejects $/
 
   # --- lane C --------------------------------------------------------------
   build-test:
     name: Build&Test
     permissions:
       contents: read
-    uses: ./.github/workflows/build-test.yml
+    uses: ./.github/workflows/build-test.yml # zizmor: ignore[self-repository] -- actionlint rejects $/
 
   # --- hosted, unlaned -----------------------------------------------------
   # These run on ubuntu-latest, take no self-hosted slot, and so have no reason
@@ -178,7 +179,7 @@ jobs:
     name: Lint
     permissions:
       contents: read
-    uses: ./.github/workflows/lint.yml
+    uses: ./.github/workflows/lint.yml # zizmor: ignore[self-repository] -- actionlint rejects $/
 
   codeql:
     name: CodeQL
@@ -187,4 +188,4 @@ jobs:
       # Granted per-job, not at workflow level: no other job here needs either.
       security-events: write  # CodeQL uploads its SARIF to code scanning
       actions: read  # the CodeQL action reads run metadata to attribute results
-    uses: ./.github/workflows/codeql.yml
+    uses: ./.github/workflows/codeql.yml # zizmor: ignore[self-repository] -- actionlint rejects $/

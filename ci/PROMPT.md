@@ -416,6 +416,14 @@ ci/tools/prompt-section.sh --hash          # in the REFERENCE checkout
      already cleaned.
    - **No `src/`** (step 12) — everything scoped to `src/` selects nothing and
      reports success.
+   - **File discovery that cannot fail** (step 27) — `grep -n 'mapfile.*< <(' ci/linter/lint-*.sh`.
+     A checker that lists its files through a process substitution loses git's exit
+     status and reports a tree it could not read as clean. Port `lint_files_into`
+     and the `selftest.sh` cases that hold it.
+   - **An unpinned `zizmor`** (step 6) — every open PR goes red the week a release
+     adds a rule, on lines nobody touched.
+   - **Unauthenticated digests** (step 17) — a `fetch-verify.sh` whose `-` mode hashes
+     whatever it downloaded turns a compromised mirror into a pinned version.
    - **Long-runners back on the PR lane** (step 14) — re-run step 16's greps. A
      workflow added since adoption arrives with whatever triggers its author copied.
 
@@ -749,6 +757,18 @@ the same one.
 - **Port the CONFIG files with the checkers that read them** — `.yamllint`,
   `.perlcriticrc`, `ci/linter/codespell-ignore.txt`. The first two ship here; the
   third ships empty, as the documented seam for words correct in the target.
+- **Pin every tool whose rule set grows with its releases** — `ruff`, `semgrep` and
+  `zizmor` — and list each pin in `ci/tools/bump-tools.sh`. `zizmor` used to be
+  unpinned here so that new rules would arrive on their own. One did
+  (`self-repository`), and every open PR failed lint, the weekly bump PRs included,
+  until someone read the log. Pinned and bumped, a new rule arrives on the bump PR.
+- **`uses: ./...` lines carry `# zizmor: ignore[self-repository]`.** zizmor's autofix
+  rewrites them to `$/...`, which actionlint 1.7.7 rejects. Both tools gate, so taking
+  the fix only moves the red. Keep the ignore on each line you add in step 15.
+- **A downloaded binary is checked against a digest committed in the repo**, never
+  against a checksums file from the same release: whoever can replace one can replace
+  the other. `ci/linter/fetch-actionlint.sh` is the one copy, used by the installer
+  and by `build-test.yml`.
 - Relaxations live in `.yamllint` / `.perlcriticrc` with their reason. Fix
   pre-existing findings or record why — no blanket suppression.
 - **The installer is retargeted to the TARGET's checker set**, not only to the
@@ -787,6 +807,11 @@ env -i PATH=/usr/bin:/bin HOME="$HOME" bash ci/linter/install-linters.sh --check
   `git config core.hooksPath .githooks`. Lints STAGED files only.
 - The hook runs `run-all.sh`, so a checker installed but not selected by
   `run-all.sh`'s glob never fires from a commit.
+- **A missing `.pre-commit-config.yaml` blocks the commit.** That file holds the
+  secret scan and the C SAST hooks; "run it if it is there" turns a rename or a bad
+  merge into a hook that passes everything.
+- Keep the whitespace and end-of-file fixers away from `ci/t/*.t`, keys and keyrings.
+  They rewrite files, and a Test::Nginx fixture is byte-exact.
 - Watch the top-level exclude: a global exclude in `.pre-commit-config.yaml` runs
   before every hook, so one broad pattern can blind every checker at once.
 
@@ -1214,25 +1239,29 @@ rest. Where that cannot be changed, the reachability fact step 16 needs is the c
 job appearing in the orchestrator run's job list with a real conclusion — record that
 and the group string instead.
 
-**"Double-run" means two JOBS in one run, not two runs.** A `workflow_call` member
-never yields a second top-level run — the caller's run absorbs it as jobs. Do not
-look for a run list with each member listed twice; that state cannot occur on GitHub
-Actions, and a worker hunting for it will burn a cycle on an artifact that does not
-exist. The observable form of the same property is: exactly one top-level run for the
-PR event, containing each member's jobs from BOTH its own `pull_request:` trigger and
-the `ci.yml` call.
+**What the double-run looks like.** The two copies are in different runs. A member
+with its own `pull_request:` starts its own top-level run, and `ci.yml`'s run holds
+the same member again as jobs named `<caller job> / <job>`. So one push to the PR
+gives one top-level run per member plus one for `ci.yml`. Do not look for a member
+listed twice inside a single run; that cannot happen. Measured on
+`nginx-cache-turbo-module`, 2026-08-10, head `945be00a4`: seven top-level runs, six
+members and `ci.yml`.
 
 **Acceptance:** every member carries both triggers; `actionlint` clean; and, pasted
 in the PR body, the output of
 
 ```sh
-gh run list -R <owner>/<repo> --event pull_request --branch <branch> --json databaseId,name
-gh run view <id> -R <owner>/<repo> --json jobs --jq '.jobs[].name' | sort | uniq -c
+sha=$(gh pr view <n> -R <owner>/<repo> --json headRefOid --jq .headRefOid)
+# one line per member, plus ci.yml
+gh api "repos/<owner>/<repo>/actions/runs?head_sha=$sha&event=pull_request&per_page=100" \
+  --jq '.workflow_runs[] | "\(.id) \(.path) \(.conclusion)"'
+# every member again, as jobs of the ci.yml run
+gh run view <ci.yml run id> -R <owner>/<repo> --json jobs --jq '.jobs[].name' | sort
 ```
 
-showing one run for the PR event whose job list contains every member — each member
-appearing twice there is the double-run evidence. A member appearing once was never
-called — fix `ci.yml` and re-run, unless its concurrency group is the cause above.
+A member in the first list and missing from the second was never called: fix
+`ci.yml` and re-run. A member in the second and missing or `cancelled` in the first
+has the concurrency group described above.
 **Step 16 does not begin until this evidence exists.**
 
 ## 16 — Remove `pull_request:` and `push:` from every member
@@ -1352,7 +1381,7 @@ The **rejected-test list** (front matter) applies to every test written in steps
 | `asan.yml` | ASan/UBSan request-storm soak, static `--add-module` |
 | `fuzzing.yml` | replay every past crash, then fresh fuzz |
 | `valgrind.yml` | memcheck soak |
-| `security-scanners.yml` | flawfinder ≥4 blocks, clang-tidy blocks (checks pinned in `.clang-tidy`), **`gcc -fanalyzer` advisory**, semgrep ≥WARNING |
+| `security-scanners.yml` | flawfinder ≥4 blocks, clang-tidy blocks (checks pinned in `.clang-tidy`), **`gcc -fanalyzer` blocks**, semgrep ≥WARNING |
 | `codeql.yml` | CodeQL over the **module TU only** |
 | `ci-deep.yml` | monthly: long fuzz, memcheck, helgrind, nginx mainline+stable+angie matrix |
 | `bump.yml` | weekly pin bump + `ci/vendor/nginx-tests` submodule update |
@@ -1360,7 +1389,21 @@ The **rejected-test list** (front matter) applies to every test written in steps
 Also port, adapting paths: `.github/versions.env` (single source of truth for
 version **and sha256** pins — tarballs verified by digest, not version string),
 `.github/scripts/{load-versions,compute-versions,fetch-verify}.sh`,
-and `.github/actions/build-cache/`.
+`.github/scripts/release-keys/`, `.github/actions/build-cache/`, and the tooling
+tests in `ci/tests/tools/`, which `build-test.yml` runs.
+
+**The digest in `versions.env` is only as good as the moment it was taken.** It proves
+that a later build gets the bytes the bump saw. `fetch-verify.sh` therefore checks the
+upstream signature against a key committed in `release-keys/` before `bump.yml` may
+record a digest, over HTTPS only. When upstream changes its release signer the bump
+fails and says so; replace the key by hand, from upstream's own key page, in a
+reviewed commit. The bump also has to end in a green PR: run
+`ci/tools/bump-versions.sh` in a scratch clone and lint the result, because a bump PR
+that is always red is one nobody opens.
+
+**A pin the bumper must not move goes in `ci/tools/bump-actions.hold`.** The usual
+reason is an organisation policy that allows an action by exact sha: any other sha is a
+startup failure with no log.
 
 **Anything newly ported that is unbounded goes straight to the scheduled lane** —
 step 14's split applies to arrivals, not only to what the target already had.
@@ -1380,10 +1423,12 @@ specific way of reporting clean while measuring nothing.
   `bits/libc-header-start.h`, a fatal include error, not a link error) and a
   `run.sh clean` first — the native run just left 64-bit `*.o` in the same
   directory, and relinking them either fails on mixed ELF classes or silently
-  passes against stale objects.
+  passes against stale objects. Its limit: the build tree is configured for amd64, so
+  `NGX_PTR_SIZE` and the `NGX_MAX_*_VALUE` macros keep 64-bit values, and code that
+  depends on them is not tested by this run.
 - **`gcc -fanalyzer`** (`security-scanners.yml`, via `ci/tools/fanalyzer.sh`).
   A second engine, not a clang wrapper: the two overlap partly and each catches
-  leaks the other misses. Two traps, both of which exit 0 having proven nothing.
+  leaks the other misses. Three traps, all of which exit 0 having proven nothing.
   First, `-fsyntax-only` **silently disables** `-fanalyzer` — compile with `-c`.
   Second, and less obvious: analyser findings are **warnings**, and gcc exits 0
   on warnings. Verified 2026-08-24 on gcc 14.2.0 against a deliberate malloc
@@ -1392,12 +1437,21 @@ specific way of reporting clean while measuring nothing.
   `-Wanalyzer-<name>` options and no group; `-Werror=analyzer-all` is rejected),
   and bare `-Werror` also reddens on unrelated pre-existing build warnings the
   replayed argv carries. So the oracle is the diagnostic text — grep for
-  `[-Wanalyzer-`. Land it advisory (`continue-on-error`) and promote once its
-  findings on the target are measured and confirmed real, the same way an
-  ast-grep rule earns its `--error`.
+  `[-Wanalyzer-`. Third, the analyser runs after gcc's early optimisation, so at
+  the build's `-O` a leaked buffer whose contents gcc can work out is already gone.
+  gcc 15.2 reported a leak and an unchecked `malloc()` at `-O0` and neither at `-O`,
+  so the replay appends `-O0`. `ci/tools/fanalyzer.sh` does all of this and also fails on a
+  source file the compile database does not cover. It blocks here because `src/` is
+  clean on gcc 13 and 15. Run it on the target first: clean means it blocks from day
+  one; a backlog means `continue-on-error` with each finding triaged in the mirror,
+  and the flag comes off when the list is empty.
+  The database needs a compile that really runs, so the job deletes the module's
+  `*.o` first. Delete the files, not `objs/addon`: only configure creates that
+  directory, and `ci-build.sh` skips configure on a restored tree, so the second
+  run for the same sources dies on "can't create objs/addon/src/...".
 - **A tracked `.clang-tidy`** (repo root). The check list must live in the tree,
-  not on the workflow's command line: a `--checks=` flag **overrides** the file
-  silently, so carrying both puts them out of sync and "clang-tidy is clean"
+  not on the workflow's command line: a `--checks=` flag is appended to the
+  file's list, and one starting with `-*` replaces it silently, so carrying both puts them out of sync and "clang-tidy is clean"
   means different things depending on who ran it. Move the list into
   `.clang-tidy` and drop `--checks`/`--warnings-as-errors` from the invocation.
 
@@ -1748,6 +1802,17 @@ applies to the target's OWN checkers as much as the ported ones. Every checker i
 `ci/linter/` prints a count (`lint-c: 7 file(s)`) and that is why none of them could
 hide the way step 11's moved checker did.
 
+**A listing that failed is exit 2 as well, not an empty selection.** Get the file list
+with `lint_files_into FILES '<regex>' "$@"`. `mapfile -t FILES < <(lint_files …)` looks
+the same and discards git's exit status, so a checker that could not read the tree
+prints "no files to check" and passes. The same trap applies to any
+`read … < <(command)` whose exit status is the verdict. `selftest.sh` runs every
+`lint-*.sh` against a git that fails; port that loop.
+
+**Gate on the tool's own exit status, not on a grep of its report.** `flawfinder |
+grep 'Hits = [1-9]'` passes when flawfinder crashes. Use `--error-level=4` with
+`pipefail`.
+
 **Thresholds mirror `security-scanners.yml`** — move one there, move it here in the
 same commit, or the two drift and the local gate stops meaning anything.
 
@@ -1896,7 +1961,7 @@ plus step 26's coverage report, not from a run you start here.
 
 | Subject | The question | The evidence |
 |---|---|---|
-| **the seam** | do the unit and fuzz builds still compile the target's real `*_scan.c`? | grep both entry points. Re-derive `UNIT_ENTRY` from step 8's todo record — it does not carry over between sessions, and grepping a path the target never had is silent, not "no hit" |
+| **the seam** | do the unit and fuzz builds still compile the target's real `*_scan.c`? | grep both entry points, each from its own directory: helpers that extract code from `src/` live in `ci/tests/unit/` as well as `ci/fuzz/`, and a path missing from one says nothing about the other. Re-derive `UNIT_ENTRY` from step 8's todo record — it does not carry over between sessions, and grepping a path the target never had is silent, not "no hit" |
 | **ASan/UBSan** | does the soak's config reach the module? | the directives enabled in the soak config, plus step 26's coverage showing the handler's lines executed. Not a soak run |
 | **fuzzing** | can the surface be widened? | the corpus and dictionary against the target's parse surface; which table literals are reachable |
 | **coverage** | is it measured over the module only? | the gcovr filter names the target's `src/`; the figure is not ~1% (which means nginx core is in the denominator) |
@@ -2006,7 +2071,8 @@ Six things that no run reports red, which is why each needs an explicit answer.
 
 - **Caching.** Audit `ci-build.sh` as the single chokepoint; no workflow duplicates
   cache logic. Report the ccache hit rate from a warm run; 0% on a second identical
-  run means it is not wired, whatever the log says.
+  run means it is not wired, whatever the log says. Read it from the log of a CI run
+  that already happened; do not start two builds for it.
 - **`zizmor` findings drift with the workflow set.** Every workflow added since step
   6 is new attack surface it now audits. Confirm the count of audited workflows
   matches `.github/workflows/`, and that each `# zizmor: ignore[rule]` still names a
@@ -2073,8 +2139,10 @@ re-deriving.
 
 **Docs.**
 
-- README rewritten, not appended to: badge row, `## CI` table, layout tree,
-  Requirements, and a Linting section linking `ci/linter/README.md`.
+- README: the badge row, `## CI` table, layout tree, Requirements and Linting section
+  (linking `ci/linter/README.md`) are rewritten, not appended to. The rest of a README
+  that already has content — directives, examples, install notes — is the target's and
+  stays as it is.
 - `CONTRIBUTING.md` tells a contributor how to enable the hook.
 - `CHANGES` entry describing the standardisation.
 

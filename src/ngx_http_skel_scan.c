@@ -397,9 +397,11 @@ ngx_http_skel_stream_final(ngx_http_skel_stream_t *st)
         seam_len = 0;
     }
 
+    /* Decoding never grows its input, so this holds already; gcc -fanalyzer
+     * cannot see into ngx_unescape_uri() and needs the bound spelled out. */
     chunk = ndec;
-    if (chunk > NGX_HTTP_SKEL_MAX_RULE_LEN - 1) {
-        chunk = NGX_HTTP_SKEL_MAX_RULE_LEN - 1;
+    if (chunk > sizeof(dec)) {
+        chunk = sizeof(dec);
     }
     ngx_memcpy(seam + seam_len, dec, chunk);
     seam_len += chunk;

@@ -1,4 +1,4 @@
-# sync-sha: 392339c2a56d68b62dc661069b81a83452668753b3292153680931b6bdf40c44
+# sync-sha: 7d1729f1c53010656e29a42e1902581f481520dae0cdd0863e69abc131292ea3
 name: Fuzzing
 
 # Fast fuzz REGRESSION gate on every PR/push: replay the committed corpus +
@@ -52,7 +52,7 @@ jobs:
       # The fuzz target links nginx's real ngx_string.c, so it needs a
       # configured source tree (objs/ holds ngx_auto_config.h).
       - name: Restore build caches
-        uses: ./.github/actions/build-cache
+        uses: ./.github/actions/build-cache # zizmor: ignore[self-repository] -- actionlint rejects $/
         with:
           mode: debug
           nginx-version: ${{ env.NGINX_VERSION }}

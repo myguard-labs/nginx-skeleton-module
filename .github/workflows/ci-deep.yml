@@ -1,4 +1,4 @@
-# sync-sha: f98bb844dfaa67899f47bd5fe46a27c6b62058b3edbd2f996a84b41a33081b1a
+# sync-sha: b5b69e44a5ef5c370be6bf3252816b8d4bddc456567bb45431e8874f40da3bd4
 name: CI Deep
 
 # Exhaustive dynamic analysis. Monthly cron + on-demand ONLY -- never on a PR.
@@ -123,7 +123,7 @@ jobs:
           echo "resolved $key=$value"
 
       - name: Restore build caches
-        uses: ./.github/actions/build-cache
+        uses: ./.github/actions/build-cache # zizmor: ignore[self-repository] -- actionlint rejects $/
         with:
           mode: debug
           flavor: ${{ matrix.flavor }}
@@ -240,7 +240,7 @@ jobs:
           fi
 
       - name: Restore build caches
-        uses: ./.github/actions/build-cache
+        uses: ./.github/actions/build-cache # zizmor: ignore[self-repository] -- actionlint rejects $/
         with:
           mode: debug
           nginx-version: ${{ env.NGINX_VERSION }}
@@ -314,7 +314,7 @@ jobs:
             build-essential curl libpcre2-dev zlib1g-dev valgrind
 
       - name: Restore build caches
-        uses: ./.github/actions/build-cache
+        uses: ./.github/actions/build-cache # zizmor: ignore[self-repository] -- actionlint rejects $/
         with:
           mode: debug
           nginx-version: ${{ env.NGINX_VERSION }}
@@ -349,7 +349,7 @@ jobs:
             build-essential curl libpcre2-dev zlib1g-dev valgrind
 
       - name: Restore build caches
-        uses: ./.github/actions/build-cache
+        uses: ./.github/actions/build-cache # zizmor: ignore[self-repository] -- actionlint rejects $/
         with:
           mode: debug
           nginx-version: ${{ env.NGINX_VERSION }}

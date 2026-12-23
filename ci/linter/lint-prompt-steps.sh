@@ -25,7 +25,8 @@ PY="$(git rev-parse --show-toplevel)/ci/linter/lint-prompt-steps.py"
 CITERS_RE="$(python3 "$PY" --citers-re)" \
     || die "cannot read the citing-path pattern from $PY"
 
-mapfile -t FILES < <(lint_files "$CITERS_RE" "$@")
+FILES=()
+lint_files_into FILES "$CITERS_RE" "$@"
 [ "${#FILES[@]}" -gt 0 ] || { echo "lint-prompt-steps: no citing files changed"; exit 0; }
 
 # Whole-tree by nature: a citation lives in one file and the step it names lives

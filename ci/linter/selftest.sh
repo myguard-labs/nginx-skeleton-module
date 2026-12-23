@@ -13,8 +13,8 @@
 # Usage:  ci/linter/selftest.sh
 # Exit:   0 all controls held, 1 one or more did not.
 #
-# Runs in about a second: no case invokes a real checker (LINT_ONLY values are
-# either bogus or rejected before dispatch), so no linter needs to be installed.
+# Runs in a few seconds: no case needs a real checker (LINT_ONLY values are bogus
+# or rejected before dispatch, tools are stubs), so no linter has to be installed.
 #
 # Extend: add a case() line. Keep each case asserting a specific exit status,
 # and prefer a case where the OLD, broken behaviour would have passed.
@@ -287,6 +287,56 @@ else
     echo "       | they run locally and in the hook, but never on a PR" >&2
     rc=1
 fi
+
+# DISCOVERY CONTROLS. A git that cannot list files must be "could not run" (2) in
+# every wrapper. `mapfile -t FILES < <(lint_files ...)` threw that status away:
+# FILES came back empty, and empty means "nothing to check", exit 0. The stub
+# still answers rev-parse, which the wrappers need to find lib.sh.
+nogit="$(mktemp -d "${TMPDIR:-/tmp}/lint-nogit.XXXXXX")" || exit 2
+cat > "$nogit/git" <<'STUB'
+#!/usr/bin/env bash
+[ "$1" = rev-parse ] && { echo "$LINT_SELFTEST_ROOT"; exit 0; }
+exit 128
+STUB
+chmod +x "$nogit/git"
+for s in ci/linter/lint-*.sh; do
+    case_ 2 "$(basename "$s"): failed file discovery is exit 2, not clean" \
+        env "PATH=$nogit:$PATH" "LINT_SELFTEST_ROOT=$ROOT" LINT_MODE=all "$s"
+done
+
+# yamllint is gated on the severity it prints, so a yamllint that dies without
+# printing any must not read as clean. The -ok half shows the stub itself passes.
+printf '#!/bin/sh\nexit "$YAMLLINT_RC"\n' > "$nogit/yamllint"
+chmod +x "$nogit/yamllint"
+rm "${nogit:?}/git"
+for want in 0 2; do
+    case_ "$want" "lint-yaml: yamllint exiting ${want/2/1} with no output is exit $want" \
+        env "PATH=$nogit:$PATH" "YAMLLINT_RC=${want/2/1}" \
+        ci/linter/lint-yaml.sh .yamllint.yml .pre-commit-config.yaml
+done
+# ...nor one that prints a warning for the first file and dies on the second.
+printf '#!/bin/sh\necho "a.yml:1:1: [warning] x (y)"\necho "cannot read b.yml" >&2\nexit 1\n' > "$nogit/yamllint"
+case_ 2 "lint-yaml: yamllint dying after a warning is exit 2" \
+    env "PATH=$nogit:$PATH" ci/linter/lint-yaml.sh .pre-commit-config.yaml
+printf '#!/bin/sh\necho "a.yml:1:1: [warning] x (y)"\nexit 137\n' > "$nogit/yamllint"
+case_ 2 "lint-yaml: yamllint killed after a warning is exit 2" \
+    env "PATH=$nogit:$PATH" ci/linter/lint-yaml.sh .pre-commit-config.yaml
+rm -rf "${nogit:?}"
+
+# The commit hook without its pre-commit config: run-all.sh is stubbed green, so
+# only the missing file can turn it red.
+hookroot="$(mktemp -d "${TMPDIR:-/tmp}/lint-hook.XXXXXX")" || exit 2
+git -C "$hookroot" init -q
+mkdir -p "$hookroot/ci/linter" "$hookroot/bin"
+printf '#!/bin/sh\nexit 0\n' | tee "$hookroot/ci/linter/run-all.sh" > "$hookroot/bin/pre-commit"
+chmod +x "$hookroot/ci/linter/run-all.sh" "$hookroot/bin/pre-commit"
+hook_() { (cd "$hookroot" && PATH="$hookroot/bin:$PATH" bash "$ROOT/.githooks/pre-commit"); }
+case_ 2 "commit hook: a missing .pre-commit-config.yaml blocks" hook_
+touch "$hookroot/.pre-commit-config.yaml"
+case_ 2 "commit hook: an untracked .pre-commit-config.yaml blocks" hook_
+git -C "$hookroot" add .pre-commit-config.yaml
+case_ 0 "commit hook: passes once the config is there" hook_
+rm -rf "${hookroot:?}"
 
 case_ 0 "lint-spelling is dispatched by run-all.sh" \
     bash -c 'ci/linter/run-all.sh --list | grep -q lint-spelling.sh'

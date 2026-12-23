@@ -1,4 +1,4 @@
-# sync-sha: 775fbd0f26cc6612f00f2579aa7fd3ae519dae4daf9ac3b4eb7f2093bc3aa896
+# sync-sha: 9cfdf5c63df45c2aacad19950e5b9d11fe4798dc066ad8c773e127859303bb7e
 name: Valgrind
 
 # Memcheck LITE soak on every PR/push: 60s of a mixed attack/benign request
@@ -55,7 +55,7 @@ jobs:
             build-essential curl libpcre2-dev zlib1g-dev valgrind
 
       - name: Restore build caches
-        uses: ./.github/actions/build-cache
+        uses: ./.github/actions/build-cache # zizmor: ignore[self-repository] -- actionlint rejects $/
         with:
           mode: debug
           nginx-version: ${{ env.NGINX_VERSION }}

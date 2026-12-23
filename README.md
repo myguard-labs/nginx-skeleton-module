@@ -53,6 +53,7 @@ ci/                        everything that only exists to test/build the module
   tests/unit/              C unit tests of the scan core — no nginx, no network
     test_scan.c            boundary values: the cap, the seam, the hold window
     run.sh                 build (-Werror) + run; CC="gcc -m32" for a 32-bit check
+  tests/tools/             tests of the CI tooling itself: bumpers, download checks
   fuzz/                    libFuzzer targets (scan, body) + dict + corpus + regressions/
   vendor/nginx-tests/      upstream nginx/nginx-tests submodule (lib/Test/Nginx.pm)
   tools/
@@ -69,10 +70,13 @@ ci/                        everything that only exists to test/build the module
     versions-env.sh        validate-then-source .github/versions.env
     bump-versions.sh       refresh every upstream pin; what bump.yml runs
     bump-actions.sh        move `uses:` sha pins to the tag's newest release
+    bump-actions.hold      actions the bumper must leave alone, with the reason
     bump-tools.sh          move the pinned PyPI linter versions, in every file
+    fanalyzer.sh           gcc -fanalyzer over src/, on the build's own flags
   linter/                  local lint gate, mirrors the CI thresholds
     run-all.sh             every checker; what the pre-commit hook runs
     install-linters.sh     apt-get -> pipx -> cpan -> upstream binary
+    fetch-actionlint.sh    the pinned actionlint, digest checked
     workflow_policy.py     repo-policy checks over .github/workflows/
     selftest.sh            negative controls for the gate itself
     fixtures/policy/       trees the policy checks must go RED on
@@ -82,7 +86,8 @@ ci/                        everything that only exists to test/build the module
 .githooks/pre-commit       tracked commit gate (opt in: core.hooksPath)
 .github/
   versions.env             version + sha256 pins, single source of truth
-  scripts/                 load/compute/verify the pins
+  scripts/                 load/compute/verify the pins; release-keys/ holds the
+                           nginx and Angie signing keys a bump is checked against
   actions/build-cache/     composite action: restore the caches for one mode
   workflows/               the CI workflows, see below
 ```
@@ -148,11 +153,11 @@ lane map and its measured durations live in `ci.yml`'s header comment.
 | Workflow | Trigger | Gates |
 |---|---|---|
 | `lint.yml` | PR (via `ci.yml`) | the `ci/linter/` gate: nginx conventions, shellcheck, ruff, perlcritic + `perl -c`, yamllint, actionlint, **zizmor** (workflow security) — hosted runner, no self-hosted slot |
-| `build-test.yml` | PR (via `ci.yml`) | shellcheck/cppcheck/actionlint, build, **.so dlopens**, **bad config is rejected**, **`-T` survives merged multi-context config**, `-Werror` strict compile, Test::Nginx, ASan+UBSan, **rename smoke**, **unit tests**, **runtime suite** (concurrency, chunk seam, reload under load) |
+| `build-test.yml` | PR (via `ci.yml`) | shellcheck/cppcheck/actionlint, build, **.so dlopens**, **bad config is rejected**, **`-T` survives merged multi-context config**, `-Werror` strict compile, Test::Nginx, ASan+UBSan, **rename smoke**, **unit tests** (native and **32-bit**), **runtime suite** (concurrency, chunk seam, reload under load) |
 | `asan.yml` | PR (via `ci.yml`, path-gated: `src/` + build/soak harness) | 60s ASan/UBSan request-storm soak (static `--add-module`) |
 | `fuzzing.yml` | PR (via `ci.yml`) | replay every past crash, then 120s fresh fuzz |
 | `valgrind.yml` | PR (via `ci.yml`) | 60s memcheck soak |
-| `security-scanners.yml` | PR (via `ci.yml`) | flawfinder (≥4 blocks), clang-tidy (blocks), semgrep (blocks at ≥WARNING; INFO advisory) |
+| `security-scanners.yml` | PR (via `ci.yml`) | flawfinder (≥4 blocks), clang-tidy (blocks; checks pinned in `.clang-tidy`), `gcc -fanalyzer` (blocks), semgrep (blocks at ≥WARNING; INFO advisory) |
 | `codeql.yml` | PR (via `ci.yml`) + monthly | CodeQL, **module TU only** |
 | `ci-deep.yml` | monthly + dispatch | 4h fuzz, 600s memcheck, 600s helgrind, **nginx mainline+stable+angie build & test matrix**, **coverage report** (a report, never a gate) |
 | `bump.yml` | weekly + dispatch | checks nginx.org/angie.software for newer pins, updates `ci/vendor/nginx-tests` submodule, commits+pushes to main if anything moved |
