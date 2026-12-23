@@ -100,26 +100,26 @@ for entry in "${TOOLS[@]}"; do
 
     if [ "$new" = "$cur" ]; then
         echo "${pkg}: already newest (${cur})"
-        continue
+    else
+        echo "bump ${pkg}: ${cur} -> ${new}"
+        CHANGED=1
+        [ "$DRY_RUN" = 1 ] && continue
+
+        for f in $files; do
+            perl -pi -e "s{\Q${pkg}==${cur}\E}{${pkg}==${new}}g" "$f"
+        done
     fi
-
-    echo "bump ${pkg}: ${cur} -> ${new}"
-    CHANGED=1
-    [ "$DRY_RUN" = 1 ] && continue
-
-    for f in $files; do
-        perl -pi -e "s{\Q${pkg}==${cur}\E}{${pkg}==${new}}g" "$f"
-    done
 
     # The sync IS the feature -- assert it rather than assume the loop above
     # covered every copy. A pin that reappears somewhere unlisted must fail the
-    # bump, not ship a split-brain version.
+    # bump, not ship a split-brain version. Checked on an unchanged pin too: a copy
+    # added since the last bump may already lag.
     #
     # ci/tools/bump-{tools,actions,versions}.sh are excluded because they are
     # ABOUT pins: any version literal in them is prose in a comment, not a pin
     # to keep in step. Without this the check matched its own documentation and
     # aborted the first real bump halfway through the rewrite -- and --dry-run
-    # never reproduced it, because the assertion only runs on the write path.
+    # never reproduced it, because the assertion does not run on a dry-run bump.
     # ci/vendor is somebody else's repository and ci/tests holds fixture pins; they
     # are dropped by path below, since --exclude-dir would match the name anywhere.
     #

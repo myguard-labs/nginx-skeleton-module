@@ -66,6 +66,13 @@ for f in ci/tools/unlisted.sh .github/actions/vendor/action.yml; do
     rm "$repo/$f"
 done
 
+# The same when the listed copies are already newest.
+tree 2.0.0 2.0.0 2.0.0
+echo 'semgrep==1.0.0' >"$repo/ci/tools/unlisted.sh"
+run
+[ "$rc" -eq 1 ] && grep -q 'pins disagree after bump' <<<"$out" || fail "a lagging unlisted copy is an error"
+rm "$repo/ci/tools/unlisted.sh"
+
 # The first listed file is already newest; the lagging copy is in the last one.
 tree 2.0.0 2.0.0 1.0.0
 run

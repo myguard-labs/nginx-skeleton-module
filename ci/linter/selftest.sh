@@ -326,6 +326,10 @@ rm -rf "${nogit:?}"
 # The commit hook without its pre-commit config: run-all.sh is stubbed green, so
 # only the missing file can turn it red.
 hookroot="$(mktemp -d "${TMPDIR:-/tmp}/lint-hook.XXXXXX")" || exit 2
+# Run from a hook, GIT_INDEX_FILE and friends would aim the git calls below at the
+# caller's index; -C does not clear them.
+# shellcheck disable=SC2046  # a list of variable names
+unset $(git rev-parse --local-env-vars)
 git -C "$hookroot" init -q
 mkdir -p "$hookroot/ci/linter" "$hookroot/bin"
 printf '#!/bin/sh\nexit 0\n' | tee "$hookroot/ci/linter/run-all.sh" > "$hookroot/bin/pre-commit"
@@ -385,6 +389,16 @@ printf 'See step 1 for details.\n' > "$promptroot/README.md"
 # A hole in the sequence -- how a half-finished renumber leaves the file.
 printf '## 1 — First\n## 3 — Third\n' > "$promptroot/ci/PROMPT.md"
 case_ 1 "prompt-steps: a gap in the step sequence is a finding" \
+    env PROMPT_STEPS_ROOT="$promptroot" \
+    python3 ci/linter/lint-prompt-steps.py
+
+# A lettered step sits after its number and does not stand in for it.
+printf '## 1 — First\n## 2a — Extra\n## 3 — Third\n' > "$promptroot/ci/PROMPT.md"
+case_ 1 "prompt-steps: 2a does not fill the gap left by 2" \
+    env PROMPT_STEPS_ROOT="$promptroot" \
+    python3 ci/linter/lint-prompt-steps.py
+printf '## 1 — First\n## 2 — Second\n## 2a — Extra\n## 3 — Third\n' > "$promptroot/ci/PROMPT.md"
+case_ 0 "prompt-steps: 2a after 2 is clean" \
     env PROMPT_STEPS_ROOT="$promptroot" \
     python3 ci/linter/lint-prompt-steps.py
 

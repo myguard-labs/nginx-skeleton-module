@@ -158,9 +158,9 @@ def main():
         return 2
 
     # Keys stay strings ("30", "30a") so a lettered step is its own definition
-    # and its own citation target. The gap check below works on the numeric
-    # part only: "30a" is an insertion between 30 and 31, never a step 31 that
-    # must exist on its own.
+    # and its own citation target. The gap check below wants every
+    # plain number up to the last: "30a" is an insertion after 30 and does not
+    # stand in for it.
     defined = [m.lower() for m in DEF_RE.findall(prompt)]
     if not defined:
         # Exit 2, not 1: with an empty step set every citation in the tree is
@@ -187,7 +187,7 @@ def main():
             + " -- two headings answer to one citation"
         )
 
-    gaps = sorted(set(range(1, last + 1)) - numeric)
+    gaps = [n for n in range(1, last + 1) if str(n) not in defined_set]
     if gaps:
         shown = ", ".join(str(n) for n in gaps[:MAX_GAPS_SHOWN])
         if len(gaps) > MAX_GAPS_SHOWN:

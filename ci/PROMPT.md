@@ -31,7 +31,7 @@ worker reading one phase never misses a rule parked in another. Do not dedupe th
 Give the target the reference's **layout, gates, workflow set, badge row, linter
 entry point and conventions**, expressed over the target's own code and tests.
 
-**42 steps in 8 phases, landing through 3 PRs.** Steps are numbered 1–42
+**43 steps in 8 phases, landing through 3 PRs.** Steps are numbered 1–42 plus 30a
 continuously and referenced by number. **A step is a unit of work, never a PR
 boundary.**
 
@@ -193,7 +193,7 @@ Most of this job targets checks that pass while checking nothing:
 **Default to proceeding.** This job runs unattended. Almost everything that used to
 be a stop is a recorded finding: write it down, degrade the affected step honestly,
 carry on. A run that stops at step 3 with a question delivers nothing; a run that
-finishes 40 of 42 steps and hands back a precise list of the 2 it could not do
+finishes 41 of 43 steps and hands back a precise list of the 2 it could not do
 delivers almost everything.
 
 Two files carry what you cannot act on. Create both at the start of step 1:
@@ -257,7 +257,7 @@ step forbids.
   with a command instead of reading a tree: `rg -c` before `rg -l` before `rg -n`,
   `awk`/`jq`/`gh --json` over eyeballing output, bounded output on every
   exploratory command. Read a whole file when you are about to change it.
-- **Neither overachieve nor slack.** The deliverable is the 42 steps over the
+- **Neither overachieve nor slack.** The deliverable is the 43 steps over the
   target's own content — not a rewrite of its module, not an extra gate nobody
   asked for. Equally: a step marked done on a plausible-looking edit with no
   Acceptance evidence is not done.
@@ -267,7 +267,7 @@ step forbids.
   freelance redesign.
 
 **Close by checking the integration point for point.** When finished, do not
-summarise from memory. Walk steps 1–42 in numeric order and, for each, state the
+summarise from memory. Walk steps 1–42 (30a after 30) in numeric order and, for each, state the
 Acceptance condition and the evidence it holds in the *current* tree — file path,
 run URL, probe output, or the finding saying why it is degraded. A step whose
 evidence you cannot produce is not done, whatever a commit message claimed.
@@ -311,10 +311,10 @@ and the honest end state of a step.
 # Phase 0 — Already adopted? Re-alignment triage
 
 **Read this before phase 1, always.** It decides whether the target needs the full
-42 steps, a narrow re-alignment, or nothing. Cheap: three questions, no writes.
+43 steps, a narrow re-alignment, or nothing. Cheap: three questions, no writes.
 
 A module that adopted cleanly against an older revision of this prompt has no
-business re-running 42 steps. Equally, a module that *looks* adopted may have
+business re-running 43 steps. Equally, a module that *looks* adopted may have
 drifted in ways no green run reveals.
 
 ## The stamp
@@ -2036,7 +2036,7 @@ named, `not applicable` allowed only with the `file:line` that proves it:
 |---|---|---|
 | **ASan** | the soak's config exercises only part of the directive surface, or a parse/buffer path is unreached | per-request leaks that are freed at cycle teardown; anything on a path the soak's config never enables |
 | **UBSan** | integer, shift, alignment or enum paths are reachable and unchecked — confirm which checks are actually enabled, not just that `-fsanitize=undefined` appears | anything the compiler proved away; a check left out of the enabled set |
-| **TSan** | the module has cross-worker or cross-thread shared state (same predicate step 30 settled for helgrind) | single-worker modules; it needs the racing access to actually execute |
+| **TSan** | the module has cross-worker or cross-thread shared state (same predicate step 30 settled for helgrind) | races between worker processes (it sees threads of one process); it needs the racing access to actually execute |
 | **memcheck** | request shapes reaching the module are narrower than the handler's branches | slow leaks below the soak's duration; anything `valgrind.supp` suppresses — re-read the suppressions, a copied file silently suppresses the module's own errors |
 | **helgrind / DRD** | shared state exists per step 30 | no shared state means no widening, and the gate comes off the schedule |
 | **fuzzing** | the corpus or dictionary does not cover a reachable parse surface, table literal or state transition | anything behind the seam's entry point; a target that never reaches the real `*_scan.c` |
@@ -2166,7 +2166,7 @@ steps_degraded: <comma-separated step numbers, or none>
 ```
 
 Without it, the next session cannot tell a completed adoption from an abandoned one
-and re-runs all 42 steps.
+and re-runs all 43 steps.
 
 **Acceptance:** `lint-docs-drift.sh` green in both directions — every workflow has a
 `## CI` row and every row a workflow; the adopted skeleton SHA is in `index.md`;

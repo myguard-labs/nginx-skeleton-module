@@ -30,6 +30,27 @@ def command(args, **kwargs):
     return subprocess.run(args, check=True, capture_output=True, **kwargs).stdout
 
 
+class ShippedKeys(unittest.TestCase):
+    """The other tests swap in generated keys, so check the committed pair here."""
+
+    def test_keyring_holds_exactly_the_pinned_key(self):
+        script = (ROOT / ".github/scripts/fetch-verify.sh").read_text(encoding="utf-8")
+        for name, want in (("nginx", NGINX), ("angie", ANGIE)):
+            key = ROOT / f".github/scripts/release-keys/{name}.gpg"
+            with self.subTest(name), tempfile.TemporaryDirectory() as home:
+                listing = command(
+                    ["gpg", "--homedir", home, "--batch", "--with-colons"]
+                    + ["--show-keys", str(key)],
+                    text=True,
+                )
+                rows = [row.split(":") for row in listing.splitlines()]
+                primary = [
+                    rows[i + 1][9] for i, row in enumerate(rows) if row[0] == "pub"
+                ]
+                self.assertEqual(primary, [want])
+                self.assertIn(f"{name}) fingerprint={want} ;;", script)
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         fixture = self.server.fixture

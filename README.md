@@ -81,7 +81,7 @@ ci/                        everything that only exists to test/build the module
     selftest.sh            negative controls for the gate itself
     fixtures/policy/       trees the policy checks must go RED on
   PROMPT.md                     adopt this standard in another module:
-                                42 steps in eight phases (read one phase at a
+                                43 steps in eight phases (read one phase at a
                                 time: ci/tools/prompt-section.sh <phase>)
 .githooks/pre-commit       tracked commit gate (opt in: core.hooksPath)
 .github/
@@ -316,7 +316,7 @@ double-run proof completes before step 16 removes the last `pull_request:`
 trigger. Every run starts at **phase 0**, which reads the target's `ci/.adopted`
 stamp and routes to a full migration, a narrow re-alignment against a changed
 prompt, or the drift probes alone — so a module that already adopted does not
-re-run 42 steps. The mandatory aftermath runs after migration, forwarding, or a
+re-run 43 steps. The mandatory aftermath runs after migration, forwarding, or a
 no-op.
 
 **Read one phase, not the file.** `ci/PROMPT.md` is ~2100 lines; a worker loads

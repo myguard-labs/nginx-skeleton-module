@@ -26,7 +26,7 @@ json.dump(
             "directory": p,
             "file": "src/a.c",
             "arguments": ["gcc", "-DNAME=two words",
-                          "-O2", "-D_FORTIFY_SOURCE=2", "-Werror",
+                          *os.environ.get("EXTRA", "").split(),
                           "-MMD", "-MF", "a.d", "-Wp,-MMD,a.d",
                           "-fno-diagnostics-show-option",
                           "-fdiagnostics-format=sarif-stderr", "-fno-analyzer",
@@ -60,8 +60,13 @@ const char *name(void) { return STR(NAME); }
 C
 analyse
 [ "$rc" -eq 0 ] || fail "clean file passes"
+EXTRA="-O2 -D_FORTIFY_SOURCE=2 -Werror" db
+analyse
+[ "$rc" -eq 0 ] || fail "clean file passes on optimised -Werror flags"
+db
 [ ! -e "$proj/a.d" ] || fail "the replay leaves the build's depfile alone"
 
+# No -Werror here: gcc exits 0, so only the check on its text can go red.
 cat >>"$proj/src/a.c" <<'C'
 #include <stdlib.h>
 void leak(int n);
@@ -70,6 +75,7 @@ C
 analyse
 [ "$rc" -eq 1 ] && grep -qE 'W(error=)?analyzer-malloc-leak' <<<"$out" || fail "a leak is a finding"
 
+EXTRA=-O2 db
 # gcc folds this buffer away when optimising, and the leak with it.
 cat >"$proj/src/a.c" <<'C'
 #include <stdlib.h>
