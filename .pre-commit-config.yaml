@@ -80,16 +80,17 @@ repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
     hooks:
-      # The three fixers rewrite files in place, which is why keys and DER blobs
-      # have to stay out of their reach. Per-hook, not top-level: a top-level
-      # exclude would also blind detect-private-key below.
+      # The three fixers rewrite files in place, which is why keys, DER blobs,
+      # GPG keyrings and byte-exact Test::Nginx fixtures have to stay out of
+      # their reach. Per-hook, not top-level: a top-level exclude would also
+      # blind detect-private-key below.
       - id: trailing-whitespace
-        exclude: '\.(pem|der)$'
+        exclude: '(^ci/t/.*\.t$|\.(pem|der|gpg)$)'
       - id: end-of-file-fixer
-        exclude: '\.(pem|der)$'
+        exclude: '(^ci/t/.*\.t$|\.(pem|der|gpg)$)'
       - id: mixed-line-ending
         args: [--fix=lf]
-        exclude: '\.(pem|der)$'
+        exclude: '(^ci/t/.*\.t$|\.(pem|der|gpg)$)'
       - id: check-merge-conflict
       - id: check-yaml
       - id: check-added-large-files

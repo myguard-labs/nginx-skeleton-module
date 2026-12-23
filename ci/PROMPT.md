@@ -31,7 +31,7 @@ worker reading one phase never misses a rule parked in another. Do not dedupe th
 Give the target the reference's **layout, gates, workflow set, badge row, linter
 entry point and conventions**, expressed over the target's own code and tests.
 
-**42 steps in 8 phases, landing through 3 PRs.** Steps are numbered 1–42
+**43 steps in 8 phases, landing through 3 PRs.** Steps are numbered 1–42 plus 30a
 continuously and referenced by number. **A step is a unit of work, never a PR
 boundary.**
 
@@ -193,7 +193,7 @@ Most of this job targets checks that pass while checking nothing:
 **Default to proceeding.** This job runs unattended. Almost everything that used to
 be a stop is a recorded finding: write it down, degrade the affected step honestly,
 carry on. A run that stops at step 3 with a question delivers nothing; a run that
-finishes 40 of 42 steps and hands back a precise list of the 2 it could not do
+finishes 41 of 43 steps and hands back a precise list of the 2 it could not do
 delivers almost everything.
 
 Two files carry what you cannot act on. Create both at the start of step 1:
@@ -257,7 +257,7 @@ step forbids.
   with a command instead of reading a tree: `rg -c` before `rg -l` before `rg -n`,
   `awk`/`jq`/`gh --json` over eyeballing output, bounded output on every
   exploratory command. Read a whole file when you are about to change it.
-- **Neither overachieve nor slack.** The deliverable is the 42 steps over the
+- **Neither overachieve nor slack.** The deliverable is the 43 steps over the
   target's own content — not a rewrite of its module, not an extra gate nobody
   asked for. Equally: a step marked done on a plausible-looking edit with no
   Acceptance evidence is not done.
@@ -267,7 +267,7 @@ step forbids.
   freelance redesign.
 
 **Close by checking the integration point for point.** When finished, do not
-summarise from memory. Walk steps 1–42 in numeric order and, for each, state the
+summarise from memory. Walk steps 1–42 (30a after 30) in numeric order and, for each, state the
 Acceptance condition and the evidence it holds in the *current* tree — file path,
 run URL, probe output, or the finding saying why it is degraded. A step whose
 evidence you cannot produce is not done, whatever a commit message claimed.
@@ -311,10 +311,10 @@ and the honest end state of a step.
 # Phase 0 — Already adopted? Re-alignment triage
 
 **Read this before phase 1, always.** It decides whether the target needs the full
-42 steps, a narrow re-alignment, or nothing. Cheap: three questions, no writes.
+43 steps, a narrow re-alignment, or nothing. Cheap: three questions, no writes.
 
 A module that adopted cleanly against an older revision of this prompt has no
-business re-running 42 steps. Equally, a module that *looks* adopted may have
+business re-running 43 steps. Equally, a module that *looks* adopted may have
 drifted in ways no green run reveals.
 
 ## The stamp
@@ -416,6 +416,14 @@ ci/tools/prompt-section.sh --hash          # in the REFERENCE checkout
      already cleaned.
    - **No `src/`** (step 12) — everything scoped to `src/` selects nothing and
      reports success.
+   - **File discovery that cannot fail** (step 27) — `grep -n 'mapfile.*< <(' ci/linter/lint-*.sh`.
+     A checker that lists its files through a process substitution loses git's exit
+     status and reports a tree it could not read as clean. Port `lint_files_into`
+     and the `selftest.sh` cases that hold it.
+   - **An unpinned `zizmor`** (step 6) — every open PR goes red the week a release
+     adds a rule, on lines nobody touched.
+   - **Unauthenticated digests** (step 17) — a `fetch-verify.sh` whose `-` mode hashes
+     whatever it downloaded turns a compromised mirror into a pinned version.
    - **Long-runners back on the PR lane** (step 14) — re-run step 16's greps. A
      workflow added since adoption arrives with whatever triggers its author copied.
 
@@ -749,6 +757,18 @@ the same one.
 - **Port the CONFIG files with the checkers that read them** — `.yamllint`,
   `.perlcriticrc`, `ci/linter/codespell-ignore.txt`. The first two ship here; the
   third ships empty, as the documented seam for words correct in the target.
+- **Pin every tool whose rule set grows with its releases** — `ruff`, `semgrep` and
+  `zizmor` — and list each pin in `ci/tools/bump-tools.sh`. `zizmor` used to be
+  unpinned here so that new rules would arrive on their own. One did
+  (`self-repository`), and every open PR failed lint, the weekly bump PRs included,
+  until someone read the log. Pinned and bumped, a new rule arrives on the bump PR.
+- **`uses: ./...` lines carry `# zizmor: ignore[self-repository]`.** zizmor's autofix
+  rewrites them to `$/...`, which actionlint 1.7.7 rejects. Both tools gate, so taking
+  the fix only moves the red. Keep the ignore on each line you add in step 15.
+- **A downloaded binary is checked against a digest committed in the repo**, never
+  against a checksums file from the same release: whoever can replace one can replace
+  the other. `ci/linter/fetch-actionlint.sh` is the one copy, used by the installer
+  and by `build-test.yml`.
 - Relaxations live in `.yamllint` / `.perlcriticrc` with their reason. Fix
   pre-existing findings or record why — no blanket suppression.
 - **The installer is retargeted to the TARGET's checker set**, not only to the
@@ -787,6 +807,11 @@ env -i PATH=/usr/bin:/bin HOME="$HOME" bash ci/linter/install-linters.sh --check
   `git config core.hooksPath .githooks`. Lints STAGED files only.
 - The hook runs `run-all.sh`, so a checker installed but not selected by
   `run-all.sh`'s glob never fires from a commit.
+- **A missing `.pre-commit-config.yaml` blocks the commit.** That file holds the
+  secret scan and the C SAST hooks; "run it if it is there" turns a rename or a bad
+  merge into a hook that passes everything.
+- Keep the whitespace and end-of-file fixers away from `ci/t/*.t`, keys and keyrings.
+  They rewrite files, and a Test::Nginx fixture is byte-exact.
 - Watch the top-level exclude: a global exclude in `.pre-commit-config.yaml` runs
   before every hook, so one broad pattern can blind every checker at once.
 
@@ -1214,25 +1239,29 @@ rest. Where that cannot be changed, the reachability fact step 16 needs is the c
 job appearing in the orchestrator run's job list with a real conclusion — record that
 and the group string instead.
 
-**"Double-run" means two JOBS in one run, not two runs.** A `workflow_call` member
-never yields a second top-level run — the caller's run absorbs it as jobs. Do not
-look for a run list with each member listed twice; that state cannot occur on GitHub
-Actions, and a worker hunting for it will burn a cycle on an artifact that does not
-exist. The observable form of the same property is: exactly one top-level run for the
-PR event, containing each member's jobs from BOTH its own `pull_request:` trigger and
-the `ci.yml` call.
+**What the double-run looks like.** The two copies are in different runs. A member
+with its own `pull_request:` starts its own top-level run, and `ci.yml`'s run holds
+the same member again as jobs named `<caller job> / <job>`. So one push to the PR
+gives one top-level run per member plus one for `ci.yml`. Do not look for a member
+listed twice inside a single run; that cannot happen. Measured on
+`nginx-cache-turbo-module`, 2026-08-10, head `945be00a4`: seven top-level runs, six
+members and `ci.yml`.
 
 **Acceptance:** every member carries both triggers; `actionlint` clean; and, pasted
 in the PR body, the output of
 
 ```sh
-gh run list -R <owner>/<repo> --event pull_request --branch <branch> --json databaseId,name
-gh run view <id> -R <owner>/<repo> --json jobs --jq '.jobs[].name' | sort | uniq -c
+sha=$(gh pr view <n> -R <owner>/<repo> --json headRefOid --jq .headRefOid)
+# one line per member, plus ci.yml
+gh api "repos/<owner>/<repo>/actions/runs?head_sha=$sha&event=pull_request&per_page=100" \
+  --jq '.workflow_runs[] | "\(.id) \(.path) \(.conclusion)"'
+# every member again, as jobs of the ci.yml run
+gh run view <ci.yml run id> -R <owner>/<repo> --json jobs --jq '.jobs[].name' | sort
 ```
 
-showing one run for the PR event whose job list contains every member — each member
-appearing twice there is the double-run evidence. A member appearing once was never
-called — fix `ci.yml` and re-run, unless its concurrency group is the cause above.
+A member in the first list and missing from the second was never called: fix
+`ci.yml` and re-run. A member in the second and missing or `cancelled` in the first
+has the concurrency group described above.
 **Step 16 does not begin until this evidence exists.**
 
 ## 16 — Remove `pull_request:` and `push:` from every member
@@ -1348,11 +1377,11 @@ The **rejected-test list** (front matter) applies to every test written in steps
 |---|---|
 | `ci.yml` | orchestrator; the ONLY `pull_request` entry point |
 | `lint.yml` | the `ci/linter/` gate, hosted runner |
-| `build-test.yml` | build, `.so` dlopens, bad config rejected, `-T` survives merged multi-context config, `-Werror`, Test::Nginx, ASan+UBSan |
+| `build-test.yml` | build, `.so` dlopens, bad config rejected, `-T` survives merged multi-context config, `-Werror`, Test::Nginx, ASan+UBSan, **unit suite native AND 32-bit** |
 | `asan.yml` | ASan/UBSan request-storm soak, static `--add-module` |
 | `fuzzing.yml` | replay every past crash, then fresh fuzz |
 | `valgrind.yml` | memcheck soak |
-| `security-scanners.yml` | flawfinder ≥4 blocks, clang-tidy blocks, semgrep ≥WARNING |
+| `security-scanners.yml` | flawfinder ≥4 blocks, clang-tidy blocks (checks pinned in `.clang-tidy`), **`gcc -fanalyzer` blocks**, semgrep ≥WARNING |
 | `codeql.yml` | CodeQL over the **module TU only** |
 | `ci-deep.yml` | monthly: long fuzz, memcheck, helgrind, nginx mainline+stable+angie matrix |
 | `bump.yml` | weekly pin bump + `ci/vendor/nginx-tests` submodule update |
@@ -1360,13 +1389,80 @@ The **rejected-test list** (front matter) applies to every test written in steps
 Also port, adapting paths: `.github/versions.env` (single source of truth for
 version **and sha256** pins — tarballs verified by digest, not version string),
 `.github/scripts/{load-versions,compute-versions,fetch-verify}.sh`,
-and `.github/actions/build-cache/`.
+`.github/scripts/release-keys/`, `.github/actions/build-cache/`, and the tooling
+tests in `ci/tests/tools/`, which `build-test.yml` runs.
+
+**The digest in `versions.env` is only as good as the moment it was taken.** It proves
+that a later build gets the bytes the bump saw. `fetch-verify.sh` therefore checks the
+upstream signature against a key committed in `release-keys/` before `bump.yml` may
+record a digest, over HTTPS only. When upstream changes its release signer the bump
+fails and says so; replace the key by hand, from upstream's own key page, in a
+reviewed commit. The bump also has to end in a green PR: run
+`ci/tools/bump-versions.sh` in a scratch clone and lint the result, because a bump PR
+that is always red is one nobody opens.
+
+**A pin the bumper must not move goes in `ci/tools/bump-actions.hold`.** The usual
+reason is an organisation policy that allows an action by exact sha: any other sha is a
+startup failure with no log.
 
 **Anything newly ported that is unbounded goes straight to the scheduled lane** —
 step 14's split applies to arrivals, not only to what the target already had.
 
+### Three lenses that are easy to port as decoration
+
+Each of these was absent or vacuous across the derived modules when the set was
+surveyed 2026-08-24. Port the mechanism, not just the step name — each has a
+specific way of reporting clean while measuring nothing.
+
+- **32-bit unit run** (`build-test.yml`). `ci/tests/unit/run.sh` honours
+  `CC="gcc -m32"`, but that is capability, not coverage: measured across the nine
+  derived modules, **none** invoked it, so every green run measured amd64 only.
+  A 32-bit run is where `size_t`↔`int` truncation, a pointer through an `int`,
+  and arithmetic that only overflows at 2^32 turn into failures instead of being
+  absorbed by a wider type. Needs `gcc-multilib` (without it `-m32` dies in
+  `bits/libc-header-start.h`, a fatal include error, not a link error) and a
+  `run.sh clean` first — the native run just left 64-bit `*.o` in the same
+  directory, and relinking them either fails on mixed ELF classes or silently
+  passes against stale objects. Its limit: the build tree is configured for amd64, so
+  `NGX_PTR_SIZE` and the `NGX_MAX_*_VALUE` macros keep 64-bit values, and code that
+  depends on them is not tested by this run.
+- **`gcc -fanalyzer`** (`security-scanners.yml`, via `ci/tools/fanalyzer.sh`).
+  A second engine, not a clang wrapper: the two overlap partly and each catches
+  leaks the other misses. Three traps, all of which exit 0 having proven nothing.
+  First, `-fsyntax-only` **silently disables** `-fanalyzer` — compile with `-c`.
+  Second, and less obvious: analyser findings are **warnings**, and gcc exits 0
+  on warnings. Verified 2026-08-24 on gcc 14.2.0 against a deliberate malloc
+  leak — the diagnostic printed in full and gcc still exited 0. There is no
+  `-Werror=analyzer-*` wildcard to promote them with (gcc 14 has ~50 individual
+  `-Wanalyzer-<name>` options and no group; `-Werror=analyzer-all` is rejected),
+  and bare `-Werror` also reddens on unrelated pre-existing build warnings the
+  replayed argv carries. So the oracle is the diagnostic text — grep for
+  `[-Wanalyzer-`. Third, the analyser runs after gcc's early optimisation, so at
+  the build's `-O` a leaked buffer whose contents gcc can work out is already gone.
+  gcc 15.2 reported a leak and an unchecked `malloc()` at `-O0` and neither at `-O`,
+  so the replay appends `-O0`. `ci/tools/fanalyzer.sh` does all of this and also fails on a
+  source file the compile database does not cover. It blocks here because `src/` is
+  clean on gcc 13 and 15. Run it on the target first: clean means it blocks from day
+  one; a backlog means `continue-on-error` with each finding triaged in the mirror,
+  and the flag comes off when the list is empty.
+  The database needs a compile that really runs, so the job deletes the module's
+  `*.o` first. Delete the files, not `objs/addon`: only configure creates that
+  directory, and `ci-build.sh` skips configure on a restored tree, so the second
+  run for the same sources dies on "can't create objs/addon/src/...".
+- **A tracked `.clang-tidy`** (repo root). The check list must live in the tree,
+  not on the workflow's command line: a `--checks=` flag is appended to the
+  file's list, and one starting with `-*` replaces it silently, so carrying both puts them out of sync and "clang-tidy is clean"
+  means different things depending on who ran it. Move the list into
+  `.clang-tidy` and drop `--checks`/`--warnings-as-errors` from the invocation.
+
+Both new gates need a positive AND a negative control before you believe them:
+a file with a real defect must go red, a clean file green. A gate verified only
+on clean code is indistinguishable from one that cannot fire.
+
 **Acceptance:** `actionlint` clean; every workflow above either present or
-explicitly accounted for as not applicable; step 16's greps still hold.
+explicitly accounted for as not applicable; step 16's greps still hold; the
+32-bit unit run and `-fanalyzer` each demonstrated red-on-defect, not merely
+green-on-clean.
 
 ## 18 — Triage the workflows the reference does not have
 
@@ -1706,6 +1802,17 @@ applies to the target's OWN checkers as much as the ported ones. Every checker i
 `ci/linter/` prints a count (`lint-c: 7 file(s)`) and that is why none of them could
 hide the way step 11's moved checker did.
 
+**A listing that failed is exit 2 as well, not an empty selection.** Get the file list
+with `lint_files_into FILES '<regex>' "$@"`. `mapfile -t FILES < <(lint_files …)` looks
+the same and discards git's exit status, so a checker that could not read the tree
+prints "no files to check" and passes. The same trap applies to any
+`read … < <(command)` whose exit status is the verdict. `selftest.sh` runs every
+`lint-*.sh` against a git that fails; port that loop.
+
+**Gate on the tool's own exit status, not on a grep of its report.** `flawfinder |
+grep 'Hits = [1-9]'` passes when flawfinder crashes. Use `--error-level=4` with
+`pipefail`.
+
 **Thresholds mirror `security-scanners.yml`** — move one there, move it here in the
 same commit, or the two drift and the local gate stops meaning anything.
 
@@ -1837,8 +1944,9 @@ complete — merge it before opening PR3.**
 
 # Phase 6 — Depth pass and close out
 
-**PR3 opens here.** Six steps. Phase 5 installed the gates; this phase asks whether
-any of them would catch anything, then closes the job out.
+**PR3 opens here.** Seven steps. Phase 5 installed the gates; this phase asks whether
+any of them would catch anything, whether the set is the right set, then closes the
+job out.
 
 **This phase reads configuration and evidence — it does not run soaks.** Every
 long-runner was demoted to the scheduled lane at step 14 and is exercised in phase 7,
@@ -1853,7 +1961,7 @@ plus step 26's coverage report, not from a run you start here.
 
 | Subject | The question | The evidence |
 |---|---|---|
-| **the seam** | do the unit and fuzz builds still compile the target's real `*_scan.c`? | grep both entry points. Re-derive `UNIT_ENTRY` from step 8's todo record — it does not carry over between sessions, and grepping a path the target never had is silent, not "no hit" |
+| **the seam** | do the unit and fuzz builds still compile the target's real `*_scan.c`? | grep both entry points, each from its own directory: helpers that extract code from `src/` live in `ci/tests/unit/` as well as `ci/fuzz/`, and a path missing from one says nothing about the other. Re-derive `UNIT_ENTRY` from step 8's todo record — it does not carry over between sessions, and grepping a path the target never had is silent, not "no hit" |
 | **ASan/UBSan** | does the soak's config reach the module? | the directives enabled in the soak config, plus step 26's coverage showing the handler's lines executed. Not a soak run |
 | **fuzzing** | can the surface be widened? | the corpus and dictionary against the target's parse surface; which table literals are reachable |
 | **coverage** | is it measured over the module only? | the gcovr filter names the target's `src/`; the figure is not ~1% (which means nginx core is in the denominator) |
@@ -1865,13 +1973,106 @@ with no evidence attached is not an answer.
 **Acceptance:** all five answered with the evidence named; helgrind's applicability
 settled with a `file:line`; no long run started by this step.
 
+## 30a — Dynamic-analysis coverage: audit the set, then widen it
+
+Step 30 asked whether each gate that exists reaches the module. This step asks the
+other half: **is the set of gates the right set at all**, and does each one
+cover the surface it claims to. Same phase-6 rule — this reads configuration
+and evidence and does not start a soak. What it produces is the widening work;
+phase 7 runs it.
+
+**You may add or remove dynamic-analysis tools.** The reference set (ASan, UBSan,
+TSan, memcheck, helgrind, DRD, libFuzzer) is a starting point, not a fixed roster.
+A tool that cannot fire on this module is noise on the schedule and buys a green
+that proves nothing — remove it with the evidence step 30 demands. A defect class
+the module can plainly have and no gate can catch is a coverage gap — add the tool
+or the case that catches it. Both directions need a written reason.
+
+**Testkit first.** `nginx-module-testkit`
+(`https://github.com/myguard-labs/nginx-module-testkit`, conventionally
+vendored at `ci/t/harness`) is the **preferred vehicle** for widening, ahead
+of hand-rolled scripts, a bespoke driver or another Test::Nginx file. It
+already carries the oracles most of these classes need, one document per
+attack surface under its `docs/`: hostile and malformed input
+(`property-fuzz`, `stateful-property-fuzz`, `keepalive-bleed`),
+allocation-failure injection (`fault_slab=` / `fault_palloc=` /
+`fault_tempfile=` / `fault_accept=`, driven by `fault-matrix`, plus `fakesrv`
+for upstream faults), leak pressure (fd, cycle-pool and slab deltas,
+`rss-slope`), concurrency, lifecycle and environment. It runs its own matrix
+across nginx and Angie and across plain and sanitizer builds, so a widened
+case inherits the ASan/UBSan leg rather than needing a new workflow.
+
+Reach for something else only when testkit genuinely cannot express the case, and
+say in one line what it could not express.
+
+Note what testkit buys that a sanitizer does not, because the two are not
+substitutes and this is the usual reason a set looks complete and is not: ASan
+catches the corruption, but a descriptor or a cycle-pool byte leaked once per
+request is not corruption — no sanitizer fires, and the module dies in production
+weeks later. The delta oracles are what catch that class. Conversely a leak oracle
+sees no overflow. Cover both.
+
+**Zero-hook mode is the cheap entry.** A consumer registering no
+`ngx_test_probe_hooks_t` still gets pid, fds (split by kind), `smaps`, cycle-pool
+stats and per-zone slab accounting — enough for fd and memory-leak assertions with
+no module-specific C. Adopting the harness is roughly: add the submodule, add the
+probe HTTP surface from `PROBE_HTTP_TEMPLATE.c` (~120 lines, all behind
+`#ifdef NGX_TEST_HARNESS`), compile the probe sources only when
+`TEST_HARNESS=1` is exported at configure time, and write a rule file. The
+probe must be **absent from a packaged build** — not inert, not compiled at
+all; verify that the way the harness's "Never ship it" section requires, and
+treat a probe symbol in a release artifact as a hard stop.
+
+Note the `-1` sentinel: `/proc`-derived fields render `-1` where the reading cannot
+be taken, and the delta oracles reject it rather than subtracting
+`-1 − -1 = 0` into a pass. A rule set that reports green on a host where those
+readings are unavailable is reporting a harness failure as a result — check
+which fields actually carried a value.
+
+**Per-tool, answer what it covers and what it cannot.** One row each, evidence
+named, `not applicable` allowed only with the `file:line` that proves it:
+
+| Tool | Widen when | Structurally blind to |
+|---|---|---|
+| **ASan** | the soak's config exercises only part of the directive surface, or a parse/buffer path is unreached | per-request leaks that are freed at cycle teardown; anything on a path the soak's config never enables |
+| **UBSan** | integer, shift, alignment or enum paths are reachable and unchecked — confirm which checks are actually enabled, not just that `-fsanitize=undefined` appears | anything the compiler proved away; a check left out of the enabled set |
+| **TSan** | the module has cross-worker or cross-thread shared state (same predicate step 30 settled for helgrind) | races between worker processes (it sees threads of one process); it needs the racing access to actually execute |
+| **memcheck** | request shapes reaching the module are narrower than the handler's branches | slow leaks below the soak's duration; anything `valgrind.supp` suppresses — re-read the suppressions, a copied file silently suppresses the module's own errors |
+| **helgrind / DRD** | shared state exists per step 30 | no shared state means no widening, and the gate comes off the schedule |
+| **fuzzing** | the corpus or dictionary does not cover a reachable parse surface, table literal or state transition | anything behind the seam's entry point; a target that never reaches the real `*_scan.c` |
+| **testkit** | any of: an error path never exercised because the allocator never fails; a per-request fd or byte leak; a reload/lifecycle transition; pipelined or split framing; upstream faults | a defect with no observable delta and no HTTP surface |
+
+**Give changes back to testkit.** If you adapt the harness — a new oracle, a rule
+directive, a fixed trap, a probe field, a scenario — the change belongs **upstream,
+not forked into the target**. Commit it in the testkit checkout
+(`/opt/myguard/labs/nginx-module-testkit`, the canonical top-level one, never
+`ci/t/harness` inside the consumer) and open a PR against it with documentation:
+what the change adds, which attack surface's document under `docs/` it belongs to
+and the edit to that document, the oracle that decides its verdict, and the
+way that class can produce a green run proving nothing. That last one is the
+harness's own documentation convention — match it. Load `/pr-create` before
+writing the PR.
+Normal submodule order applies: the testkit PR merges first, then the consumer's
+submodule pin moves, then the superrepo gitlink.
+
+The target's own pin bump is a separate commit from the widening that needed
+it, so a regression bisects to one or the other.
+
+**Acceptance:** every tool in the table answered — widened with the case named,
+covered already with the evidence, or removed/not-applicable with the `file:line`;
+testkit named as the vehicle or a one-line reason it could not be; every harness
+adaptation upstreamed as a PR URL with its `docs/` edit, or an explicit "no harness
+changes were needed"; the probe proven absent from a packaged build if the harness
+was adopted; no soak started here.
+
 ## 31 — Re-audit the gates that drift
 
 Six things that no run reports red, which is why each needs an explicit answer.
 
 - **Caching.** Audit `ci-build.sh` as the single chokepoint; no workflow duplicates
   cache logic. Report the ccache hit rate from a warm run; 0% on a second identical
-  run means it is not wired, whatever the log says.
+  run means it is not wired, whatever the log says. Read it from the log of a CI run
+  that already happened; do not start two builds for it.
 - **`zizmor` findings drift with the workflow set.** Every workflow added since step
   6 is new attack surface it now audits. Confirm the count of audited workflows
   matches `.github/workflows/`, and that each `# zizmor: ignore[rule]` still names a
@@ -1938,8 +2139,10 @@ re-deriving.
 
 **Docs.**
 
-- README rewritten, not appended to: badge row, `## CI` table, layout tree,
-  Requirements, and a Linting section linking `ci/linter/README.md`.
+- README: the badge row, `## CI` table, layout tree, Requirements and Linting section
+  (linking `ci/linter/README.md`) are rewritten, not appended to. The rest of a README
+  that already has content — directives, examples, install notes — is the target's and
+  stays as it is.
 - `CONTRIBUTING.md` tells a contributor how to enable the hook.
 - `CHANGES` entry describing the standardisation.
 
@@ -1963,7 +2166,7 @@ steps_degraded: <comma-separated step numbers, or none>
 ```
 
 Without it, the next session cannot tell a completed adoption from an abandoned one
-and re-runs all 42 steps.
+and re-runs all 43 steps.
 
 **Acceptance:** `lint-docs-drift.sh` green in both directions — every workflow has a
 `## CI` row and every row a workflow; the adopted skeleton SHA is in `index.md`;
@@ -2054,10 +2257,18 @@ kept every checker the target ran, but by now the file set has moved.
 - **Blind spots.** A linter present but never reaching a path is not coverage.
   Confirm each one's file selection matches the paths it guards, including
   untracked-then-added files and vendored dirs excluded on purpose.
+- **Word size.** Everything above measures whichever architecture CI runs on,
+  which is amd64 unless something says otherwise — so a defect that only appears
+  at a narrower pointer or `size_t` is outside every lens listed here. Confirm
+  the unit suite runs 32-bit as well as native (step 17), and that the 32-bit
+  job is not quietly passing because it relinked stale native objects. If the
+  target genuinely ships amd64-only, record that as the reason rather than
+  leaving the gap unstated.
 
 **Acceptance:** a table of file type → linter → rule profile, with every gap either
 closed in PR3 or carrying its evidence-based not-applicable result; the normalized
-`LINT_ONLY` and checker-script sets match per step 27.
+`LINT_ONLY` and checker-script sets match per step 27; the 32-bit result is
+recorded as a run, a justified N/A, or a gap.
 
 ## 38 — Kick off the scheduled workflows
 
@@ -2132,6 +2343,13 @@ submodule bump of `ci/vendor/nginx-tests` counts the same way.
 reference shapes and verified to reach the module (step 30). Cover concrete reachable
 gaps with the smallest useful target, corpus case, time-box, applicable helgrind
 path, or memcheck request shape.
+
+Step 30a already produced this list — work its per-tool table, do not re-derive it,
+and carry its verdicts forward: a tool it removed stays removed, a widening it named
+gets implemented here and its case run. Testkit is the preferred vehicle for a new
+case (step 30a), and any harness adaptation goes upstream as a PR rather than into
+the target. Anything step 30a listed and this step did not implement is reported as
+outstanding, with its reason.
 
 **And coverage.** Report the current figure and the branches gcovr shows as never
 taken, then add meaningful cases for reachable gaps, each with its negative control.

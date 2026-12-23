@@ -1,10 +1,17 @@
-# sync-sha: 7fb143cfaa1fc029dab6cad268bec3848e9affe8044d717d861a6c67b6cd3564
+# sync-sha: eb05c474affca3970e8a6c7af94d1daf519e604ab1275ca12873746177aca3f4
 name: Security scanners
 
 # Static analysis gate on every PR/push: flawfinder (blocking at >=4),
-# clang-tidy (cert-*, security.*, blocking) and semgrep (advisory).
+# clang-tidy (cert-*, security.*, blocking), gcc -fanalyzer (blocking) and
+# semgrep (blocking at >=WARNING).
 #
 # Gating policy, and why it differs per tool:
+#   -fanalyzer  -- blocks on any finding. gcc's own engine, which overlaps
+#                  clang-analyzer only partly; each finds leaks the other
+#                  misses. src/ is clean under the runner's gcc. A module with a
+#                  backlog triages it first (ci/PROMPT.md step 17). Its oracle
+#                  is the diagnostic text, NOT the exit status -- see
+#                  ci/tools/fanalyzer.sh for why gcc exits 0 on a real leak.
 #   flawfinder  -- blocks at severity >=4 only. It is a grep for risky APIs and
 #                  is noisy below that; gating on every hit would train everyone
 #                  to ignore it.
@@ -104,7 +111,7 @@ jobs:
       # Reuse ci-build.sh so this analyzes against the same pinned nginx the
       # build jobs use -- not a "latest mainline" that could drift apart from it.
       - name: Restore build caches
-        uses: ./.github/actions/build-cache
+        uses: ./.github/actions/build-cache # zizmor: ignore[self-repository] -- actionlint rejects $/
         with:
           mode: module
           nginx-version: ${{ env.NGINX_VERSION }}
@@ -116,9 +123,11 @@ jobs:
       # clang-tidy -p then finds no entry for any file, analyzes nothing, and
       # exits 0 -- a green gate that checked zero lines. Measured: warm tree ->
       # 0 entries, forced recompile -> 3. The db assertion below is the backstop;
-      # this rm is what makes it hold.
+      # this delete is what makes it hold.
       #
-      # Only objs/addon (this module's three objects) is removed, NOT the tree.
+      # Only this module's three objects are removed, NOT the tree, and not their
+      # directories either: configure creates those, ci-build.sh skips configure on
+      # a warm tree, and the compile then fails on a missing objs/addon/src.
       # NO_CACHE=1 would also work and is the obvious knob, but it deletes the
       # whole build tree AND disables ccache (ci-build.sh:191, :248), so the
       # scanner job would do a full cold nginx build on every PR and the cache
@@ -131,7 +140,10 @@ jobs:
           # Glob, not the module name: rename-module.sh rewrites `skel`
           # everywhere, and a workflow that missed the rename would silently go
           # back to capturing nothing.
-          rm -rf "$N/objs/addon" "$N"/objs/*.so
+          if [ -d "$N/objs/addon" ]; then
+            find "$N/objs/addon" -type f -name '*.o' -delete
+          fi
+          rm -f "$N"/objs/*.so
           bear --output compile_commands.json -- \
             bash ci/tools/ci-build.sh nginx "$NGINX_VERSION" module
 
@@ -166,12 +178,11 @@ jobs:
       - name: flawfinder (gate on >=4)
         run: |
           set -euo pipefail
-          flawfinder --minlevel=1 "$GITHUB_WORKSPACE/src/" 2>&1 | tee flawfinder.log
-          if flawfinder --minlevel=4 --quiet "$GITHUB_WORKSPACE/src/" 2>/dev/null \
-               | grep -Eq 'Hits = [1-9]'; then
-            echo "flawfinder: high-severity (>=4) findings present" >&2
-            exit 1
-          fi
+          # --error-level makes flawfinder itself return 1 on a hit at >=4, and
+          # pipefail carries that past tee. Grepping its report for "Hits = [1-9]"
+          # instead reads a scanner that crashed as a scanner that found nothing.
+          flawfinder --minlevel=1 --error-level=4 "$GITHUB_WORKSPACE/src/" \
+            2>&1 | tee flawfinder.log
           echo "flawfinder: clean at >=4"
 
       - name: clang-tidy (cert-*, security.*)
@@ -212,13 +223,27 @@ jobs:
             #
             # So an nginx bump introducing a clang-only diagnostic in upstream
             # headers cannot redden this gate. What WOULD break the property is
-            # adding clang-diagnostic-* to --checks; if that ever happens, scope
-            # this flag in the same commit.
+            # adding clang-diagnostic-* to the check list; if that ever happens,
+            # scope WarningsAsErrors in the same commit.
+            #
+            # --checks and --warnings-as-errors are deliberately NOT passed here.
+            # They live in the tracked .clang-tidy at the repo root, which
+            # clang-tidy finds by walking up from the translation unit, so an
+            # editor or a hand run gets the same set this gate does. A --checks
+            # on this line would silently override that file and put the two
+            # back out of sync -- edit .clang-tidy instead.
             clang-tidy "$src" -p "$GITHUB_WORKSPACE" \
-              --checks='-*,cert-*,clang-analyzer-security.*,-clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling' \
-              --warnings-as-errors='*' 2>&1 | tee -a clang-tidy.log || status=1
+              2>&1 | tee -a clang-tidy.log || status=1
           done
           exit "$status"
+
+      # gcc's own interprocedural analyser: a different engine from clang's, so
+      # each finds leaks and double-frees the other misses. Never add
+      # -fsyntax-only to speed it up -- that silently disables -fanalyzer. How it
+      # replays the build's flags and what counts as a finding:
+      # ci/tools/fanalyzer.sh; its red paths: ci/tests/tools/test-fanalyzer.sh.
+      - name: gcc -fanalyzer
+        run: bash ci/tools/fanalyzer.sh "$GITHUB_WORKSPACE"
 
       - name: semgrep (gate on >=WARNING)
         run: |
@@ -260,5 +285,6 @@ jobs:
           path: |
             ${{ github.workspace }}/flawfinder.log
             ${{ github.workspace }}/clang-tidy.log
+            ${{ github.workspace }}/fanalyzer.log
             ${{ github.workspace }}/semgrep.log
           retention-days: 14

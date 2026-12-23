@@ -1,5 +1,26 @@
 Changes with the nginx-skeleton-module
 
+    *) Security: the weekly bump checks the nginx and Angie release signatures
+       before it records a new sha256, and downloads over HTTPS only.
+
+    *) Bugfix: a linter that could not list its files reported a clean tree; it
+       now exits 2.  The same applies to a crashed flawfinder or yamllint, and
+       to a commit hook without its .pre-commit-config.yaml.
+
+    *) Bugfix: bump-actions.sh could move an action to another major version,
+       bump-tools.sh missed a lagging copy of a pin, and bump-versions.sh
+       --dry-run always said nothing would change.
+
+    *) Pinned zizmor, which had turned every pull request red when a release
+       added a rule.
+
+    *) Bugfix: the scanner job failed on a restored build tree, because it deleted
+       a directory that only configure creates.
+
+    *) Added a 32-bit run of the unit tests, a blocking gcc -fanalyzer gate, a
+       tracked .clang-tidy, and regression tests for the CI tooling itself
+       (ci/tests/tools/).
+
     *) Security: scan the full User-Agent header chain, not just the first line
        (a duplicate User-Agent line used to bypass the header scan).
 

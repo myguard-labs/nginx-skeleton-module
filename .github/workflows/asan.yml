@@ -1,4 +1,4 @@
-# sync-sha: c184c2052b21de8c184ccfad689a65c43eefb086d45545863afcce02fb5fd10c
+# sync-sha: 32d0384bfbb93193e8fe6163e8b000c1f79e120b4fb6e09abdbe21e496ab06bc
 name: A/UBSan
 
 # Dedicated ASan+UBSan soak, PATH-GATED: only runs when a PR/push touches code
@@ -56,7 +56,7 @@ jobs:
             build-essential curl libpcre2-dev libssl-dev zlib1g-dev
 
       - name: Restore build caches
-        uses: ./.github/actions/build-cache
+        uses: ./.github/actions/build-cache # zizmor: ignore[self-repository] -- actionlint rejects $/
         with:
           mode: asan
           nginx-version: ${{ env.NGINX_VERSION }}

@@ -24,6 +24,7 @@ finding shellcheck could have named in two seconds. Every script is standalone;
 | `lint-spelling.sh` | all tracked files | codespell over prose, comments and log strings; vendored trees excluded via `lib.sh` |
 | `run-all.sh` | all of the above | runs every check, reports once |
 | `install-linters.sh` | — | apt-get → pipx → cpan → upstream binary |
+| `fetch-actionlint.sh` | — | the pinned actionlint, digest checked; shared with `build-test.yml` |
 | `lib.sh` | — | sourced helpers (file selection, missing-tool failure) |
 | `workflow_policy.py` | — | the repo-policy checks the `ci-*`/`docs-drift` wrappers call (`runners`, `ports`, `docs`, `cadence`, `secrets`) |
 | `lint-prompt-steps.py` | — | the citation/sequence check `lint-prompt-steps.sh` calls; `PROMPT_STEPS_ROOT` points it at a generated tree for the selftest |
@@ -79,14 +80,14 @@ externally-managed, so a bare `pip3 install` fails and
 `--break-system-packages` is a worse answer than a venv per tool.
 
 ```sh
-pipx install 'ruff==0.16.1'         # pinned to the CI version on purpose
-pipx install 'semgrep==1.169.0'     # pinned to the CI version on purpose
+grep -oE '(ruff|semgrep|zizmor)==[0-9.]+' ci/linter/install-linters.sh | xargs -n1 pipx install --force
 ```
 
-`ruff` and `semgrep` are pinned because an unpinned upgrade changes findings
-under you and local stops matching CI. Bump each here and in its CI consumer
-together -- `ruff` in `install-linters.sh`, `semgrep` in
-`security-scanners.yml` too.
+All three are pinned because an unpinned upgrade changes findings under you and
+local stops matching CI. `ci/tools/bump-tools.sh` moves the pins weekly, in every
+file that carries one. `zizmor` used to be exempt so that its new rules would
+arrive by themselves; one did, and turned every open PR red on untouched lines.
+Now a new rule arrives on the bump PR, where it is a finding to triage.
 
 **cpan (Perl modules apt does not carry on every target release)**
 
@@ -98,28 +99,17 @@ sudo cpanm --notest Perl::Critic          # only if libperl-critic-perl was unav
 `--notest`: Test::Nginx's own suite wants a live nginx and a free port, which
 an install step has no business demanding.
 
-```sh
-pipx install zizmor                 # GitHub Actions security audit
-```
-
-`zizmor` is deliberately **not** pinned, unlike ruff and semgrep: its rule set
-is the whole point, and a frozen security scanner stops finding what it was
-added for. A new rule going red is a finding to triage, not drift to suppress.
-
 **upstream binary (no apt/pip/cpan source)**
 
 ```sh
-ver=1.7.7
-sha=023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757
-curl -fsSL -o actionlint.tgz \
-  "https://github.com/rhysd/actionlint/releases/download/v${ver}/actionlint_${ver}_linux_amd64.tar.gz"
-echo "$sha  actionlint.tgz" | sha256sum -c -   # must pass before the next line
-tar -xzf actionlint.tgz actionlint && sudo install -m0755 actionlint /usr/local/bin/
+d=$(mktemp -d) && ci/linter/fetch-actionlint.sh "$d" \
+  && sudo install -m0755 "$d/actionlint" /usr/local/bin/
 ```
 
-Do not pipe the tarball straight into `tar`: that installs whatever the network
-returned. The digest is from the release's `actionlint_${ver}_checksums.txt` and
-is pinned beside the version in `install-linters.sh` too — bump both together.
+The script holds the version and its sha256 on adjacent lines and refuses any other
+archive. Take a new digest from the release's `actionlint_<ver>_checksums.txt`;
+never verify against that file at download time, because it comes from the same
+place as the archive.
 
 Make sure `~/.local/bin` is on `PATH` for the pipx-installed tools.
 
@@ -359,6 +349,9 @@ repo-settings context; that belongs in a periodic review.
 Inapplicable finding → `# zizmor: ignore[rule]` on the line, with the reason.
 Never a blanket disable in a `zizmor.yml`.
 
+Local `uses: ./...` lines all carry `ignore[self-repository]`. zizmor wants
+`$/...`, which actionlint 1.7.7 rejects, so its autofix only moves the failure.
+
 ## In CI
 
 `.github/workflows/lint.yml` runs `install-linters.sh` then
@@ -384,8 +377,12 @@ why `lint-c.sh` must be edited in the same commit as that workflow.
 
 ## Extending
 
+- Get the file list with `lint_files_into FILES '<regex>' "$@"`, never with
+  `mapfile -t FILES < <(lint_files ...)`: the process substitution drops git's exit
+  status, and a tree that could not be listed then reads as "nothing to check".
+  `selftest.sh` runs every wrapper against a failing git.
 - New repo-policy check: a subcommand in `workflow_policy.py` plus a thin
-  `lint-<name>.sh` wrapper. Keep the wrapper's `lint_files` pattern as the
+  `lint-<name>.sh` wrapper. Keep the wrapper's `lint_files_into` pattern as the
   RELEVANCE test only — every one of these checks compares whole SETS, so a
   narrowed file list would let a deletion through whenever the counterpart file
   was the only one staged.

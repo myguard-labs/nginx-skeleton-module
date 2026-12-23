@@ -262,8 +262,11 @@ fi
 # Link time is a rounding error on a module this small, but a real module with
 # a heavy scan core links a much bigger .so -- and this template exists to be
 # cloned. Skipped under asan: the sanitizer runtimes want the default linker.
+# Run it rather than look for it: a mold whose shared library is gone after an
+# upgrade is still on PATH, and configure then fails with "invalid value in
+# --with-ld-opt" instead of falling back to the default linker.
 if [ "$NO_CACHE" != "1" ] && [ "$MODE" != "asan" ] \
-   && command -v mold >/dev/null 2>&1; then
+   && mold --version >/dev/null 2>&1; then
     LD_OPT="$LD_OPT -fuse-ld=mold"
 fi
 

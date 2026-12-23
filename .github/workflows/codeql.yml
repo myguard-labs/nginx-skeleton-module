@@ -1,4 +1,4 @@
-# sync-sha: b8f7a34b3854e36870d7dcd914ada658a222dd2ff94a2bb3cc41fef89a362ca0
+# sync-sha: 1785139c3159de4ba95e2bb06eb925692cbbe13e649e582e55c7e02a08cd8605
 name: CodeQL
 
 # CodeQL on the module TU only.
@@ -72,7 +72,7 @@ jobs:
           # the header comment). The `module` build below is what scopes this.
 
       - name: Restore build caches
-        uses: ./.github/actions/build-cache
+        uses: ./.github/actions/build-cache # zizmor: ignore[self-repository] -- actionlint rejects $/
         with:
           mode: module
           nginx-version: ${{ env.NGINX_VERSION }}

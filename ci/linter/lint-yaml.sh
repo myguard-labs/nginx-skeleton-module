@@ -33,6 +33,12 @@
 # that are genuinely inapplicable get a `# zizmor: ignore[rule]` at the line,
 # with the reason -- never a blanket rule disable in zizmor.yml.
 #
+# zizmor's self-repository rule wants `uses: $/...` for a local action or
+# workflow. Do NOT take its autofix: actionlint 1.7.7 rejects `$/` as an invalid
+# reference (actionlint#711) and both tools gate here, so the fix only moves the
+# red. Each local `uses:` carries a per-line ignore instead; drop them once the
+# pinned actionlint accepts the syntax.
+#
 # --offline: no API calls from a commit hook. The online audits need a token and
 # only add repo-settings context, which belongs in a periodic review, not here.
 #
@@ -42,7 +48,8 @@
 # shellcheck source=ci/linter/lib.sh
 . "$(git rev-parse --show-toplevel)/ci/linter/lib.sh"
 
-mapfile -t FILES < <(lint_files '\.ya?ml$' "$@")
+FILES=()
+lint_files_into FILES '\.ya?ml$' "$@"
 [ "${#FILES[@]}" -gt 0 ] || { echo "lint-yaml: no YAML files to check"; exit 0; }
 
 echo "lint-yaml: ${#FILES[@]} file(s)"
@@ -50,9 +57,29 @@ rc=0
 
 need yamllint "apt-get install yamllint"
 say "yamllint"
-yamllint "${FILES[@]}" || rc=1
+# Gate on the severity reported, not on the exit status. yamllint is unpinned and
+# switches to its own GitHub output format on a runner, and the status it returns
+# for a warnings-only run has differed between builds. `-f parsable` prints one
+# shape everywhere. Findings go to stdout; a non-zero status with anything on
+# stderr, or with no finding at all, means some file was not linted (bad config,
+# unreadable file, traceback). Above 1 it was killed: 2 needs --strict.
+yaml_rc=0
+yaml_err="$(mktemp)"
+yaml_out="$(yamllint -f parsable "${FILES[@]}" 2>"$yaml_err")" || yaml_rc=$?
+yaml_msg="$(cat "$yaml_err")"
+rm -f "$yaml_err"
+[ -z "$yaml_out" ] || printf '%s\n' "$yaml_out"
+[ -z "$yaml_msg" ] || printf '%s\n' "$yaml_msg" >&2
+if [ "$yaml_rc" -gt 1 ] || { [ "$yaml_rc" -ne 0 ] && { [ -n "$yaml_msg" ] || [ -z "$yaml_out" ]; }; }; then
+    die "yamllint did not finish (exit $yaml_rc)"
+fi
+# The severity field, not the text: a path may contain "[error]" too.
+if grep -qE ':[0-9]+:[0-9]+: \[error\]' <<<"$yaml_out"; then rc=1; fi
 
-mapfile -t WF < <(printf '%s\n' "${FILES[@]}" | grep -E '^\.github/workflows/' || true)
+WF=()
+for f in "${FILES[@]}"; do
+    case "$f" in .github/workflows/*) WF+=("$f") ;; esac
+done
 if [ "${#WF[@]}" -gt 0 ]; then
     need actionlint "go install github.com/rhysd/actionlint/cmd/actionlint@latest  (see install-linters.sh)"
     say "actionlint (${#WF[@]} workflow(s))"
