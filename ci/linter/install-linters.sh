@@ -65,7 +65,7 @@ PY_MODULES=(
 # bare `pip3 install` fails on Debian 12+ and `--break-system-packages` is a
 # worse answer than an isolated venv per tool.
 PIPX_TOOLS=(
-    "ruff:ruff==0.16.3"                # Python lint + format check, pinned:
+    "ruff:ruff==0.17.8"                # Python lint + format check, pinned:
                                       # an unpinned ruff changes findings under
                                       # you and local stops matching CI, same
                                       # reasoning as the semgrep pin below.
@@ -75,7 +75,7 @@ PIPX_TOOLS=(
                                       # had touched. bump-tools.sh moves the pin
                                       # weekly, so new rules still arrive, on a
                                       # PR of their own where they get triaged.
-    "semgrep:semgrep==1.173.0"        # C, pinned to the CI version on purpose:
+    "semgrep:semgrep==1.190.0"        # C, pinned to the CI version on purpose:
                                       # an unpinned semgrep changes findings
                                       # under you and local stops matching CI.
     "codespell:codespell"             # ci/linter/lint-spelling.sh. Unpinned: the

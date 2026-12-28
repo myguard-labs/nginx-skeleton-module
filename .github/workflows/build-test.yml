@@ -1,4 +1,4 @@
-# sync-sha: e3b8dabf4403f42a5259d41361ae790258b27bd8d108a25580e1511ba4b07e08
+# sync-sha: 0e71a0fbb33455c309c1802c96aa2b3342bd0cb75c0b7c6824eeb5e602e07d18
 name: Build&Test
 
 # The PR gate: everything here must be green to merge. Fast enough to run on
@@ -8,7 +8,7 @@ name: Build&Test
 # Action pins are repeated in every workflow in this repo -- keep them in sync:
 # actions/checkout@v7.0.1        -> 3d3c42e5aac5ba805825da76410c181273ba90b1
 # actions/cache@v6.1.0           -> 55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-# actions/upload-artifact@v7.0.1 -> 043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+# actions/upload-artifact@v7.0.2 -> cf430e030ddbb5b0abf93d22962f4752f3646cd9
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -374,7 +374,7 @@ jobs:
 
       - name: Upload hang evidence
         if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: runtime-hang-evidence
           path: ${{ runner.temp }}/hang
