@@ -31,9 +31,8 @@ done
 [ "${#targets[@]}" -gt 0 ] || { echo "no fuzz targets in $PWD" >&2; exit 2; }
 
 # What is in the wrong place looks replayed and never is.
-for dir in corpus/*/; do
-    dir="${dir%/}"
-    [ -f "${dir#corpus/}.c" ] || { echo "$dir belongs to no target" >&2; exit 2; }
+for dir in corpus/*; do
+    { [ -d "$dir" ] && [ -f "${dir#corpus/}.c" ]; } || { echo "$dir belongs to no target" >&2; exit 2; }
 done
 repros=()
 for f in regressions/*; do

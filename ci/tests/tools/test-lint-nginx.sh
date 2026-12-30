@@ -7,6 +7,9 @@
 # ends at a missing one, is a finding. So is a response header whose `next` stays
 # unset.
 set -euo pipefail
+# A commit hook exports GIT_DIR: without this the fixture commits go to the real repository.
+# shellcheck disable=SC2046 # one name for each word
+unset $(git rev-parse --local-env-vars)
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 work="$(mktemp -d)"
@@ -47,6 +50,10 @@ push='    h = ngx_list_push(&r->headers_out.headers);\n    h->hash = 1;\n'
 refused "a header without next" "$inc$push" 'header-next: set h->next'
 refused "a trailer without next, before one with it" \
     "$inc    t = ngx_list_push(&r->headers_out.trailers);\n$push    h->next = NULL;\n" 'header-next: set t->next'
+refused "next of another header" "$inc$push    other_h->next = NULL;\n" 'header-next: set h->next'
+refused "a comparison with next" "$inc$push    if (h->next == NULL) return;\n" 'header-next: set h->next'
+printf '%b' "$inc    h = ngx_list_push(\&r->headers_out.headers); if (h) h->next=NULL;\n" >src/ngx_x.c
+ci/linter/lint-nginx.sh src/ngx_x.c >out 2>&1 || { echo "FAIL: next on the line of the push was refused" >&2; cat out >&2; exit 1; }
 printf '%b' "$inc$push    h->next = NULL;\n    e = ngx_list_push(\&list);\n" >src/ngx_x.c
 ci/linter/lint-nginx.sh src/ngx_x.c >out 2>&1 || { echo "FAIL: a correct header was refused" >&2; cat out >&2; exit 1; }
 echo "lint-nginx: ok"

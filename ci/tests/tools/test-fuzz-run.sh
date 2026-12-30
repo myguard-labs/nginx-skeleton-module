@@ -50,6 +50,9 @@ rmdir regressions/README-dir
 mkdir corpus/fuzz_c
 want "a corpus without a target" 2
 rmdir corpus/fuzz_c
+touch corpus/orphan
+want "a file directly in corpus/" 2
+rm corpus/orphan
 mv corpus/fuzz_b/01 seed
 want "a target without seeds" 2
 mv seed corpus/fuzz_b/01

@@ -410,10 +410,16 @@ def _bands(node: dict, body: str) -> list[int]:
     matrix = (node.get("strategy") or {}).get("matrix")
     if not isinstance(matrix, dict):
         return []
-    values = matrix.get(found[2]) or [
+    extra = [
         e.get(found[2]) if isinstance(e, dict) else None
         for e in matrix.get("include") or []
     ]
+    values = matrix.get(found[2])
+    if isinstance(values, list):
+        # An `include` entry with a value of its own is one more job.
+        values = values + [v for v in extra if v is not None and v not in values]
+    else:
+        values = extra
     # An entry without a number is a job without a band.
     if not isinstance(values, list) or not all(str(v).isdigit() for v in values):
         return []

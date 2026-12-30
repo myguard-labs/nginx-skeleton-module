@@ -64,12 +64,16 @@ unset_next=$(awk '
         var = ""
     }
     FNR == 1 || FNR > start + 12 { finish() }
-    var != "" && index($0, var "->next") && /NULL/ { var = "" }
+    function is_set() {
+        return var != "" && $0 ~ ("(^|[^A-Za-z0-9_>.])" var "[ \t]*->[ \t]*next[ \t]*=([^=].*)?NULL")
+    }
+    is_set() { var = "" }
     /NOLINT-nginx/ { next }
     match($0, /[A-Za-z_][A-Za-z0-9_]*[ \t]*=[ \t]*ngx_list_push[ \t]*\([^)]*headers_out\.(headers|trailers)[ \t]*\)/) {
         finish()
         var = substr($0, RSTART, RLENGTH); sub(/[ \t]*=.*/, "", var)
         file = FILENAME; start = FNR
+        if (is_set()) var = ""
     }
     END { finish() }' "${FILES[@]}")
 if [ -n "$unset_next" ]; then
