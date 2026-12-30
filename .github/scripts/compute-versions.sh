@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# sync-sha: 76997e93c6c51c850f264f25ec76db977b17534649c5900a2b5a75f64797c84e
+# sync-sha: a178edb499a700a6461a4fdd327a82b8dc49771721df4e08762a848b42f45fbd
 # compute-versions.sh -- resolve the latest upstream versions + their sha256 and
 # rewrite .github/versions.env in place. Used by bump.yml (weekly). Prints a
 # short summary of what it resolved to stdout, which bump.yml quotes into the
@@ -33,7 +33,8 @@ api() {
   # connection must retry, not fail the weekly bump job or hang the runner.
   local -a opts=(--disable --proto '=https' --proto-redir '=https' -fsSL --retry 3 --retry-delay 2 --retry-all-errors --connect-timeout 30 --max-time 300)
   if [ -n "${GITHUB_TOKEN:-}" ]; then
-    curl "${opts[@]}" -H "Authorization: Bearer $GITHUB_TOKEN" "$url"
+    # From stdin: the arguments of a process are readable by every other one.
+    curl "${opts[@]}" -H @- "$url" <<<"Authorization: Bearer $GITHUB_TOKEN"
   else
     curl "${opts[@]}" "$url"
   fi

@@ -126,6 +126,7 @@ policy_ 0 clean docs
 # ports, undocumented gate.
 policy_ 1 bypass-yaml-extension runners
 policy_ 1 bypass-yaml-extension docs
+policy_msg_ docs-dead-table-row docs 'gone\.yml'
 
 # `on: [pull_request]` / `on: pull_request` are the same trigger as the mapping
 # form; both used to skip the runner-trust check, as did an inline
@@ -153,15 +154,23 @@ policy_ 1 prove-only-binder-exempt ports
 # TEST_NGINX_PORT and has never heard of TEST_BASE_PORT. The driver's
 # pass-through guard is keyed on starts_runtime, so it never covered `prove`.
 policy_ 1 prove-band-not-passed-through ports
+policy_ 1 prove-band-other-name ports
+policy_msg_ script-binder-exempt ports '2 finding'
+policy_msg_ overlapping-port-bands ports 'claims TEST_BASE_PORT 19232'
+policy_ 1 prove-randomize-off ports
+policy_ 1 binder-after-quoted-hash ports
+policy_ 1 binder-after-syntax-check ports
 
-# A workflow_call member carrying its own `push:` runs twice per change and BOTH
-# runs are green, so nothing else in the toolchain notices. Every member here is
-# correct today, but only a per-file comment says so, and a comment does not
-# survive the next workflow copied in. These run as a PAIR: the -ok fixture is
-# the same file with `schedule:` (the intended shape), and without it the red
-# above is equally consistent with "any second trigger is flagged".
+# A workflow_call member with a trigger of its own runs twice, and BOTH runs are
+# green, so nothing else in the toolchain notices. The -ok fixture is the same
+# file without the second trigger.
 policy_ 1 member-with-push cadence
+policy_ 1 member-with-schedule cadence
 policy_ 0 member-with-push-ok cadence
+
+# A manual run passes numbers as text, and the called workflow then never starts.
+policy_msg_ inputs-number-as-text inputs '2 finding'
+policy_ 0 inputs-number-ok inputs
 
 # The three ways a secret goes missing between a caller and a member, none of
 # which fails anything at the time it is introduced. `inherit` is green and
@@ -202,6 +211,7 @@ policy_ 1 secrets-optional secrets
 # spec that is a real mapping without the key separates the two.
 policy_ 1 secrets-no-required-key secrets
 policy_ 1 secrets-undeclared secrets
+policy_ 1 secrets-undeclared-scalar secrets
 # The mirror of secrets-undeclared, and the direction the check missed when
 # first written: member requires it, caller wires nothing.
 policy_ 1 secrets-required-not-wired secrets
@@ -229,8 +239,9 @@ policy_ 1 schedule-only-runner-labels runners
 # leaves the tree dirty on every run, and a test which mutates the repo it is
 # testing is a worse problem than the stale fixture it fixes.
 ok_src="ci/linter/fixtures/policy/schedule-only-runner-labels-ok"
-if approved="$(python3 ci/linter/fixture-selector.py 2>/dev/null)" \
-   && [ -n "$approved" ] && [ -d "$ok_src" ]; then
+selector_rc=0
+python3 ci/linter/fixture-selector.py >/dev/null || selector_rc=$?
+if [ "$selector_rc" -eq 0 ] && [ -d "$ok_src" ]; then
     ok_tmp="$(mktemp -d "${TMPDIR:-/tmp}/lint-okfix.XXXXXX")"
     cp -r "$ok_src/." "$ok_tmp/"
     python3 ci/linter/fixture-selector.py --write \
@@ -239,6 +250,9 @@ if approved="$(python3 ci/linter/fixture-selector.py 2>/dev/null)" \
         env "WORKFLOW_POLICY_ROOT=$ok_tmp" \
         python3 ci/linter/workflow_policy.py runners
     rm -rf "$ok_tmp"
+elif [ "$selector_rc" -ne 3 ]; then
+    echo "FAIL policy runners: no positive control: selector exit $selector_rc, or $ok_src is gone" >&2
+    rc=1
 else
     # Hosted-only repo: SELF_HOSTED_ALLOWED is off, so there is no approved
     # self-hosted selector for a positive control to assert. Say so rather
@@ -246,6 +260,9 @@ else
     # this whole file exists to catch.
     echo "skip policy runners: schedule-only-runner-labels-ok (SELF_HOSTED_ALLOWED off: hosted-only)"
 fi
+
+# The selector without the fork test, in a called workflow: a fork gets the pool.
+policy_ 1 fork-gets-pool runners
 
 # WIRING CONTROLS. These assert that a checker is reachable at all, which is a
 # weaker claim than "it goes red on a defect" -- the red-direction probes need
@@ -321,7 +338,18 @@ case_ 2 "lint-yaml: yamllint dying after a warning is exit 2" \
 printf '#!/bin/sh\necho "a.yml:1:1: [warning] x (y)"\nexit 137\n' > "$nogit/yamllint"
 case_ 2 "lint-yaml: yamllint killed after a warning is exit 2" \
     env "PATH=$nogit:$PATH" ci/linter/lint-yaml.sh .pre-commit-config.yaml
+# A codespell that cannot run is not a spelling mistake (65).
+for want in 1 2; do
+    printf '#!/bin/sh\nexit %s\n' "${want/1/65}" > "$nogit/codespell"
+    chmod +x "$nogit/codespell"
+    case_ "$want" "lint-spelling: codespell exiting ${want/1/65} is exit $want" \
+        env "PATH=$nogit:$PATH" ci/linter/lint-spelling.sh README.md
+done
 rm -rf "${nogit:?}"
+
+# A wrong name beside a good one would silently drop that check.
+case_ 2 "run-all: an unknown name in LINT_ONLY is exit 2" \
+    env LINT_ONLY="docs-drift no-such-check" ci/linter/run-all.sh
 
 # The commit hook without its pre-commit config: run-all.sh is stubbed green, so
 # only the missing file can turn it red.
@@ -341,6 +369,19 @@ case_ 2 "commit hook: an untracked .pre-commit-config.yaml blocks" hook_
 git -C "$hookroot" add .pre-commit-config.yaml
 case_ 0 "commit hook: passes once the config is there" hook_
 rm -rf "${hookroot:?}"
+
+# --staged judges the commit, not the worktree: here the index has a second trigger.
+staged="$(mktemp -d "${TMPDIR:-/tmp}/lint-staged.XXXXXX")" || exit 2
+mkdir -p "$staged/ci" "$staged/.github/workflows"
+cp -r ci/linter "$staged/ci/"
+git -C "$staged" init -q
+printf 'on: [workflow_call, push]\njobs: {}\n' > "$staged/.github/workflows/m.yml"
+git -C "$staged" add -A
+printf 'on: [workflow_call]\njobs: {}\n' > "$staged/.github/workflows/m.yml"
+staged_() { (cd "$staged" && LINT_MODE="$1" ci/linter/lint-ci-cadence.sh); }
+case_ 1 "lint-ci-cadence --staged reads the index" staged_ staged
+case_ 0 "lint-ci-cadence reads the worktree otherwise" staged_ all
+rm -rf "${staged:?}"
 
 case_ 0 "lint-spelling is dispatched by run-all.sh" \
     bash -c 'ci/linter/run-all.sh --list | grep -q lint-spelling.sh'
@@ -362,7 +403,10 @@ promptroot="$(mktemp -d "${TMPDIR:-/tmp}/lint-prompt.XXXXXX")"
 # EXIT trap rather than adding to it, so the badroot trap further down would
 # otherwise silently drop this one.
 badroot=""
-trap 'rm -rf "$promptroot" ${badroot:+"$badroot"}' EXIT INT TERM
+trap 'rm -rf "$promptroot" ${badroot:+"$badroot"}' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+if [ -f ci/linter/lint-prompt-steps.py ]; then # only the skeleton has a PROMPT.md
 mkdir -p "$promptroot/ci"
 printf '## 1 — First\n## 2 — Second\n## 3 — Third\n' > "$promptroot/ci/PROMPT.md"
 
@@ -417,6 +461,7 @@ printf '### 1 : First\n### 2 : Second\n' > "$promptroot/ci/PROMPT.md"
 case_ 2 "prompt-steps: no recognisable step headings is exit 2, not clean" \
     env PROMPT_STEPS_ROOT="$promptroot" \
     python3 ci/linter/lint-prompt-steps.py
+fi
 
 # Unparsable YAML is "could not run" (2), never "clean" -- GitHub may still
 # read a file this parser rejects, so a verdict over the rest of the tree would

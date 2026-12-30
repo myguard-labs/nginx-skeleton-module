@@ -32,7 +32,7 @@ Usage:
         [--port 18880] [-k PATTERN] [-v]
 
 --port is the BASE of a 64-wide band this run owns end to end. Today exactly one
-CI job starts this driver (build-test.yml's Test::Nginx job, band 19200), so the
+CI job starts this driver (build-test.yml, band 19200), so the
 band is not yet load-bearing -- it is the SECOND job that makes it so, and that
 is the point. The workflows here pin the same runner with disjoint
 concurrency groups, so nothing serialises them: a second runtime job added later
@@ -72,6 +72,7 @@ Exit: 0 all cases passed, 1 a case failed, 2 the fixture could not start.
 from __future__ import annotations
 
 import argparse
+import errno
 import http.client
 import os
 import pathlib
@@ -166,6 +167,11 @@ class Server:
         conf.write_text(
             CONF.format(prefix=self.prefix, module=self.module, port=self.port)
         )
+        # The wait below is content with any server on the port, so also with an old one.
+        with socket.socket() as probe:
+            probe.settimeout(1)
+            if probe.connect_ex(("127.0.0.1", self.port)) != errno.ECONNREFUSED:
+                raise SystemExit(f"port {self.port} is in use by another server")
         self.proc = subprocess.Popen(
             [self.nginx, "-p", str(self.prefix), "-c", str(conf)],
             stdout=subprocess.DEVNULL,

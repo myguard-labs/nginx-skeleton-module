@@ -1,5 +1,26 @@
 Changes with the nginx-skeleton-module
 
+    *) Change: a pull request runs only quick checks of what it touches. Valgrind,
+       CodeQL, soaks, timed fuzzing, 32-bit unit tests and the rename smoke moved
+       to CI Deep, which calls the same workflow files and can run one part. The
+       check "gate" sums up a pull request run.
+
+    *) Bugfix: a CodeQL finding, a crash while merging the fuzz corpus, a missing
+       Valgrind report and a request storm that sent nothing all left CI green.
+
+    *) CI Deep also runs the Test::Nginx suite under Valgrind.
+
+    *) Bugfix: CI Deep fuzzed only one of the two targets.
+
+    *) Bugfix: the whitespace and conflict marker check compared a clean checkout
+       with itself and could not fail.
+
+    *) Security: bump-actions.sh put an upstream release tag into a perl program;
+       it now takes only tags of plain characters. A tag that names no commit
+       fails the bump.
+
+    *) Bugfix: a cached build kept the old source list after a change of "config".
+
     *) Security: the weekly bump checks the nginx and Angie release signatures
        before it records a new sha256, and downloads over HTTPS only.
 

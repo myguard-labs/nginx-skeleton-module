@@ -1,12 +1,6 @@
 # nginx-skeleton-module
 
-[![Build&Test](https://github.com/myguard-labs/nginx-skeleton-module/actions/workflows/build-test.yml/badge.svg)](https://github.com/myguard-labs/nginx-skeleton-module/actions/workflows/build-test.yml)
-[![Security Scanners](https://github.com/myguard-labs/nginx-skeleton-module/actions/workflows/security-scanners.yml/badge.svg)](https://github.com/myguard-labs/nginx-skeleton-module/actions/workflows/security-scanners.yml)
-[![Fuzzing](https://github.com/myguard-labs/nginx-skeleton-module/actions/workflows/fuzzing.yml/badge.svg)](https://github.com/myguard-labs/nginx-skeleton-module/actions/workflows/fuzzing.yml)
-[![Valgrind](https://github.com/myguard-labs/nginx-skeleton-module/actions/workflows/valgrind.yml/badge.svg)](https://github.com/myguard-labs/nginx-skeleton-module/actions/workflows/valgrind.yml)
-[![CodeQL](https://github.com/myguard-labs/nginx-skeleton-module/actions/workflows/codeql.yml/badge.svg)](https://github.com/myguard-labs/nginx-skeleton-module/actions/workflows/codeql.yml)
-[![A/UBSan](https://github.com/myguard-labs/nginx-skeleton-module/actions/workflows/asan.yml/badge.svg)](https://github.com/myguard-labs/nginx-skeleton-module/actions/workflows/asan.yml)
-[![Lint](https://github.com/myguard-labs/nginx-skeleton-module/actions/workflows/lint.yml/badge.svg)](https://github.com/myguard-labs/nginx-skeleton-module/actions/workflows/lint.yml)
+[![CI](https://github.com/myguard-labs/nginx-skeleton-module/actions/workflows/ci.yml/badge.svg)](https://github.com/myguard-labs/nginx-skeleton-module/actions/workflows/ci.yml)
 [![CI Deep](https://github.com/myguard-labs/nginx-skeleton-module/actions/workflows/ci-deep.yml/badge.svg)](https://github.com/myguard-labs/nginx-skeleton-module/actions/workflows/ci-deep.yml)
 
 Skeleton from [deb.myguard.nl](https://deb.myguard.nl). Free to use. As shipped
@@ -34,7 +28,7 @@ rm -rf .git && git init
 
 ci/tools/rename-module.sh foo      # skel -> foo everywhere, then delete the script
 
-bash ci/tools/ci-build.sh nginx 1.31.3
+bash ci/tools/ci-build.sh nginx          # the version in .github/versions.env
 TEST_NGINX_TIMEOUT=20 prove -v ci/t/
 ```
 
@@ -69,6 +63,7 @@ ci/                        everything that only exists to test/build the module
     sync-stamp.sh          content-hash the .github/ files an adopter copies
     versions-env.sh        validate-then-source .github/versions.env
     bump-versions.sh       refresh every upstream pin; what bump.yml runs
+    open-bump-pr.sh        signed commit and pull request with what it changed
     bump-actions.sh        move `uses:` sha pins to the tag's newest release
     bump-actions.hold      actions the bumper must leave alone, with the reason
     bump-tools.sh          move the pinned PyPI linter versions, in every file
@@ -143,156 +138,7 @@ linter README explains what each covers.
 
 ## CI
 
-A failure surfaces as a red run plus the uploaded artifact —
-no chat notifications wired.
-
-Only `ci.yml` has a `pull_request` trigger. The PR-time workflows below are
-`workflow_call` members it lanes, so a PR asks for one run, not nine; the
-lane map and its measured durations live in `ci.yml`'s header comment.
-
-| Workflow | Trigger | Gates |
-|---|---|---|
-| `lint.yml` | PR (via `ci.yml`) | the `ci/linter/` gate: nginx conventions, shellcheck, ruff, perlcritic + `perl -c`, yamllint, actionlint, **zizmor** (workflow security) — hosted runner, no self-hosted slot |
-| `build-test.yml` | PR (via `ci.yml`) | shellcheck/cppcheck/actionlint, build, **.so dlopens**, **bad config is rejected**, **`-T` survives merged multi-context config**, `-Werror` strict compile, Test::Nginx, ASan+UBSan, **rename smoke**, **unit tests** (native and **32-bit**), **runtime suite** (concurrency, chunk seam, reload under load) |
-| `asan.yml` | PR (via `ci.yml`, path-gated: `src/` + build/soak harness) | 60s ASan/UBSan request-storm soak (static `--add-module`) |
-| `fuzzing.yml` | PR (via `ci.yml`) | replay every past crash, then 120s fresh fuzz |
-| `valgrind.yml` | PR (via `ci.yml`) | 60s memcheck soak |
-| `security-scanners.yml` | PR (via `ci.yml`) | flawfinder (≥4 blocks), clang-tidy (blocks; checks pinned in `.clang-tidy`), `gcc -fanalyzer` (blocks), semgrep (blocks at ≥WARNING; INFO advisory) |
-| `codeql.yml` | PR (via `ci.yml`) + monthly | CodeQL, **module TU only** |
-| `ci-deep.yml` | monthly + dispatch | 4h fuzz, 600s memcheck, 600s helgrind, **nginx mainline+stable+angie build & test matrix**, **coverage report** (a report, never a gate) |
-| `bump.yml` | weekly + dispatch | checks nginx.org/angie.software for newer pins, updates `ci/vendor/nginx-tests` submodule, commits+pushes to main if anything moved |
-
-PR-time jobs are the fast half; the slow half is deliberately out-of-band so the
-merge path stays quick. That split is the whole design.
-
-### Caching
-
-Every build goes through `ci/tools/ci-build.sh`, which is the single chokepoint
-where caching lives — so every workflow inherits it and none of them duplicate
-cache logic. `.github/actions/build-cache` is the composite action that restores
-the caches for one mode.
-
-Four layers, cheapest first:
-
-| Layer | What it saves | Keyed on |
-|---|---|---|
-| **ccache** | recompilation | content (`CCACHE_COMPILERCHECK=content`) |
-| **mold** | link time | — (used when present; skipped under ASan) |
-| **build tree** (`.build/nginx-<ver>-<mode>`) | `./configure` | mode + version + `hashFiles(ci-build.sh, config, src/**)` |
-| **source tarball** | the download | version |
-
-ccache tolerates a `restore-keys` fallback ladder (content-hashed, so a partial
-hit can never serve a wrong object). The build-tree cache deliberately does not —
-exact-match only, see `.github/actions/build-cache/action.yml` — don't "fix" that
-for consistency, it's intentional.
-
-On the skeleton itself the win is small and honestly stated: a cold build is ~7s
-(≈5s of *serial* `configure`, ≈2s of compile across 127 objects on 32 cores), and
-a warm one is ~0s. **Caching is not why the PR gate is fast** — the gate is
-fuzz-bound, not build-bound. The fuzz workload and the memcheck soak are
-*time-boxed by design* at 120s and 60s, and no cache can shorten those fixed
-portions by a second. The
-measured lane durations live in `ci.yml`'s header comment, which is the only
-place they are recorded; do not restate a total here, it drifts.
-
-It is here because this is a **template**. A real module's scan core is far
-heavier than the skeleton's, and the layer that costs nothing today is the one
-that pays as soon as you drop real code into `src/`. Note which cache does the
-work: on this codebase `configure` dominates compilation, and ccache *cannot*
-touch `configure` — the build-tree cache is what actually matters.
-
-`NO_CACHE=1 bash ci/tools/ci-build.sh …` forces a from-scratch build (release
-verification) without editing anything.
-
-Runners are **persistent** incus containers today, so the on-disk caches are
-already warm and `actions/cache` is close to a no-op. It is wired anyway, as the
-fallback for hosted runners (`codeql.yml` uses `ubuntu-latest`) and for the day
-the [ephemeral conversion](https://github.com/myguard-labs) lands. Deleting it
-"because the runners are persistent" is how this silently degrades to a cold
-build per job.
-
-### Traps baked in
-
-Each of these is a bug that shipped, or a red that wasted a session, in a real
-module here. Change them only on purpose.
-
-**`TEST_NGINX_TIMEOUT: "20"`** — Test::Nginx's client read timeout defaults to
-~2s. On a shared self-hosted LXC runner a live request under normal build-host load
-routinely takes longer, and the suite then fails as a *contiguous sweep of
-`client socket timed out` with zero assertion failures*. That shape means the
-harness, not the module. Export it locally too, or clean tests "fail".
-
-**ASan mode is a static build** (`--add-module`, not `--add-dynamic-module`). A
-sanitizer runtime has to be linked into the executable. A `.so` loaded by a plain
-nginx has no ASan runtime, and the job passes while checking nothing.
-
-**A cached build tree can silently disarm the sanitizer job — one tree per
-mode, and no `restore-keys` on it.** `debug`, `asan` and `module` compile the
-same sources with *incompatible* flags. They used to share one `.build/nginx-<ver>`
-tree and got away with it only because `./configure` re-ran unconditionally every
-time — i.e. correctness was an accident of *not* caching. Cache that tree and the
-accident becomes a bug: a restored debug `objs/` in the ASan job links
-non-instrumented objects, the tests still pass (tests pass on an uninstrumented
-binary too), and you get a **green sanitizer job that verified nothing** — strictly
-worse than a slow build. Hence: mode is in the tree path *and* in the cache key,
-the build-tree cache is **exact-match only** (a prefix match could hand you a tree
-built from other flags; worst case must be a cold build, never a wrong one), and
-`build-test.yml` asserts with `nm` that the ASan/UBSan runtimes are actually linked
-into the binary under test. That assert is the only thing that fails *loudly* when
-the plumbing lies — do not delete it, and do not add `restore-keys` to the tree
-cache to "improve the hit rate".
-
-**ccache must be wired via `--with-cc`, not `CC=`.** nginx's `configure` ignores a
-bare `CC=` env var, so the usual `CC="ccache cc"` incantation silently does
-nothing and you get a cache that never records a single hit — all of the
-complexity, none of the benefit.
-
-**A cache miss on a PR is usually not a bug — GitHub scopes caches by ref.** A PR
-run reads/writes `refs/pull/N/merge`; a branch run uses `refs/heads/<branch>`.
-Neither can see the other, and only caches on the **default branch** are inherited
-by every ref. So the *first* run of a new PR always misses (correct and expected),
-and comparing a PR run against a branch-dispatch run compares two different scopes
-and shows a phantom miss. Confirmed here: two runs with a byte-identical
-`buildtree` key missed each other purely because of ref scope; re-running on the
-same ref hit and the build step went **8s → 0s**. Check the ref before you
-"fix" the key.
-
-**CodeQL builds `module` mode only.** For compiled languages CodeQL builds its DB
-from what the traced build *compiles* — `paths-ignore` is silently ignored.
-Tracing a full nginx build floods the Security tab with alerts against upstream
-code. `make modules` alone keeps the DB to our translation unit.
-
-**Valgrind/Memcheck is not redundant with ASan, but it doesn't see INTO pools
-either without help.** nginx hand-suballocates from pools; Memcheck sits under
-malloc/mmap and tracks the underlying block, so it catches a use-after-free of
-the pool's own backing allocation (freed after `ngx_destroy_pool()`). A logical
-use-after-free of one sub-allocation *within* a still-live pool block is a
-different case: the backing malloc'd block is still addressable, so Memcheck
-has nothing to flag unless the code emits Valgrind client-request annotations
-describing the pool sub-allocations (`VALGRIND_MEMPOOL_ALLOC`/`_FREE`), which
-this module does not do. Treat Memcheck here as covering pool-lifetime bugs,
-not sub-allocation-lifetime bugs inside a live pool.
-
-**Helgrind here validates "no crash under a race detector," not multi-worker
-correctness.** `soak.sh --tool=helgrind` runs nginx with a single worker
-(`master_process off`), and HTTP request concurrency inside one worker's event
-loop does not create OS threads — Helgrind has no second thread to race
-against. It stays wired in (`ci-deep.yml`) so that the day this module gains
-real shared state (a shm zone, a counter, a cache) across actual threads or
-workers, the gate is already in place; until then, expect it to report
-"no errors" by construction, not as proof of thread-safety.
-
-**The soak asserts both branches ran.** `soak.sh` fails unless it observed ≥1
-block *and* ≥1 pass. A soak that only checks "didn't crash" keeps passing after
-the module stops being reached at all — which is how a gate rots into a no-op.
-
-**Handlers run at PRECONTENT, so tests need `empty_gif`.** `return 200` finalizes
-in REWRITE, *before* PRECONTENT — the handler never runs and every test passes
-vacuously.
-
-**Never suppress a valgrind stack through your own code.** `ci/tools/valgrind.supp`
-is nginx-core noise only. A suppression over module frames turns the gate green
-permanently.
+What runs on a pull request and what runs monthly: [.github/CI.md](.github/CI.md).
 
 ## Adopting this standard in another module
 
@@ -306,7 +152,7 @@ Read /opt/myguard/labs/nginx-skeleton-module/ci/PROMPT.md and apply it to
 
 42 flat-numbered steps in eight phases cover inventory, the linter toolchain, the
 decision seam, the `ci/` layout, runner identity, long-runner demotion, workflows,
-badges, one PR entry point, test layers, fuzzing, caching, lanes, and proof that
+badges, one PR entry point, test layers, fuzzing, caching, PR speed, and proof that
 each green gate bites. A step is a **unit of work, never a PR boundary**: the
 whole job lands through **three target PRs** (6–16, 17–29, 30–42) plus one
 feedback PR against this repo. Sonnet or a stronger model works one step at a time
@@ -334,7 +180,7 @@ change into it.
 myguard owns is named anywhere in these workflows: every `runs-on` reads the
 `POOL` repo variable, falling back to `ubuntu-latest` when it is unset. An
 adopter that owns no self-hosted pool therefore needs no workflow edit at all —
-leave `POOL` unset and every job runs GitHub-hosted. An adopter that does owns
+leave `POOL` unset and every job runs GitHub-hosted. An adopter that owns
 one sets `POOL` to its own label set in the repo's Actions variables, and turns
 `SELF_HOSTED_ALLOWED` on in `workflow_policy.py` so the runner check accepts the
 self-hosted selector.

@@ -213,7 +213,7 @@ done
 install_actionlint() {
     # No apt package on the target releases and no pip/cpan equivalent: a Go
     # binary from the upstream release. Version and digest are pinned in the
-    # script, which build-test.yml calls too.
+    # script.
     local tmp
     tmp="$(mktemp -d)"
     if ! "$(dirname "$0")/fetch-actionlint.sh" "$tmp" \

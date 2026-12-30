@@ -79,6 +79,13 @@ if [ "${#SEL[@]}" -eq 0 ]; then
     exit 2
 fi
 
+# One wrong name among good ones would drop that check and still say "clean".
+for name in ${LINT_ONLY:-}; do
+    [[ " ${ALL[*]} " == *" $name "* ]] && continue
+    echo "LINT_ONLY: no checker is called \"$name\"; known: ${ALL[*]}" >&2
+    exit 2
+done
+
 JOBS="${LINT_JOBS:-0}"
 [ "$JOBS" -eq 0 ] 2>/dev/null && JOBS="${#SEL[@]}"
 [ "$JOBS" -ge 1 ] 2>/dev/null || JOBS=1

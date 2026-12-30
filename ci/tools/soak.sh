@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright (C) 2026 Thijs Eilander
+# SPDX-License-Identifier: BSD-2-Clause
 #
 # Sustained soak of the scan path under a sanitizer or valgrind.
 #
@@ -21,16 +23,24 @@
 #   USE_HELGRIND=1 ci/tools/soak.sh <nginx-binary> 600 4
 #
 # Build first -- ASan for the sanitizer path, plain debug for valgrind:
-#   CC=clang bash ci/tools/ci-build.sh nginx 1.31.3 asan
-#   bash ci/tools/ci-build.sh nginx 1.31.3 debug
+#   CC=clang bash ci/tools/ci-build.sh nginx "" asan
+#   bash ci/tools/ci-build.sh nginx "" debug
+#
+# Env: SOAK_PORT, else TEST_BASE_PORT, else 18254.
+# Exit: 0 clean, 1 a finding, 2 bad usage.
 
 set -euo pipefail
 
 NGINX="${1:?usage: soak.sh <nginx-binary> [duration] [concurrency]}"
 DURATION="${2:-120}"
 CONC="${3:-4}"
-PORT="${SOAK_PORT:-18254}"
+PORT="${SOAK_PORT:-${TEST_BASE_PORT:-18254}}"
+QUIT_TRIES="${QUIT_TRIES:-60}"
 
+for number in "$DURATION" "$CONC"; do
+    [[ "$number" =~ ^[1-9][0-9]*$ ]] \
+        || { echo "soak: duration and concurrency are whole numbers from 1, not '$number'" >&2; exit 2; }
+done
 command -v curl >/dev/null || { echo "soak: curl not found" >&2; exit 2; }
 
 WORK="$(mktemp -d)"
@@ -77,12 +87,15 @@ http {
 }
 EOF
 
+# One report per process; the check below reads them.
 RUNNER=()
 if [ "${USE_VALGRIND:-0}" = "1" ]; then
     RUNNER=(valgrind --tool=memcheck --leak-check=full --error-exitcode=99
+            --log-file="$WORK/logs/valgrind.%p"
             --suppressions="$(dirname "$0")/valgrind.supp")
 elif [ "${USE_HELGRIND:-0}" = "1" ]; then
     RUNNER=(valgrind --tool=helgrind --error-exitcode=99
+            --log-file="$WORK/logs/valgrind.%p"
             --suppressions="$(dirname "$0")/valgrind.supp")
 fi
 
@@ -126,7 +139,9 @@ BLOCKED="$WORK/blocked"; PASSED="$WORK/passed"
 storm() {
     local deadline=$(( $(date +%s) + DURATION ))
     local code
-    while [ "$(date +%s)" -lt "$deadline" ]; do
+    # The time check comes last: the deadline is in whole seconds, so a short run
+    # may start at it and would send nothing.
+    while :; do
         for a in "${MATCHING[@]}"; do
             code=$(curl -s -o /dev/null -w '%{http_code}' \
                    "http://127.0.0.1:$PORT$a" || echo 000)
@@ -143,6 +158,7 @@ storm() {
                    "http://127.0.0.1:$PORT$b" || echo 000)
             [ "$code" = "200" ] && echo x >> "$PASSED"
         done
+        [ "$(date +%s)" -lt "$deadline" ] || break
     done
 }
 
@@ -158,7 +174,15 @@ done
 wait "${STORM_PIDS[@]}" 2>/dev/null || true
 
 # Stop nginx cleanly so valgrind reports leaks at exit and sets the exit code.
-kill -QUIT "$NGINX_PID" 2>/dev/null || true
+# Repeated: without a master process nginx sleeps through a signal that arrives
+# just before it starts to wait for events.
+for _ in $(seq 1 "$QUIT_TRIES"); do
+    kill -QUIT "$NGINX_PID" 2>/dev/null || break
+    sleep 1
+done
+if kill -KILL "$NGINX_PID" 2>/dev/null; then
+    echo "FAIL: nginx did not stop after $QUIT_TRIES signals" >&2
+fi
 set +e
 wait "$NGINX_PID"
 NGINX_RC=$?
@@ -170,7 +194,7 @@ echo "soak: blocked=$n_blocked passed=$n_passed nginx_exit=$NGINX_RC"
 
 if [ "$NGINX_RC" -eq 99 ]; then
     echo "FAIL: valgrind reported errors (exit 99)" >&2
-    sed -n '1,200p' "$WORK/logs/error.log" >&2 || true
+    cat "$WORK"/logs/valgrind.* >&2 || true
     exit 1
 fi
 
@@ -183,6 +207,20 @@ if [ "$NGINX_RC" -ne 0 ]; then
     echo "FAIL: nginx exited $NGINX_RC (expected 0 for a clean QUIT shutdown)" >&2
     sed -n '1,200p' "$WORK/logs/error.log" >&2 || true
     exit 1
+fi
+
+# The exit status does not say that Valgrind looked at anything: without a report,
+# or without its summary, the errors are unknown.
+if [ "${#RUNNER[@]}" -gt 0 ]; then
+    shopt -s nullglob
+    reports=("$WORK"/logs/valgrind.*)
+    [ "${#reports[@]}" -gt 0 ] || { echo "FAIL: no Valgrind report, nothing was checked" >&2; exit 1; }
+    for report in "${reports[@]}"; do
+        grep -q 'ERROR SUMMARY: 0 errors' "$report" && continue
+        echo "FAIL: ---- ${report##*/} ----" >&2
+        cat "$report" >&2
+        exit 1
+    done
 fi
 
 # The meaningful part: prove BOTH branches actually executed.

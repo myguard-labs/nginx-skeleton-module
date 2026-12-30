@@ -2,8 +2,8 @@
 # Copyright (C) 2026 Thijs Eilander
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# ci/linter/lint-docs-drift.sh -- README.md and .github/workflows/ describe the
-# same pipeline.
+# ci/linter/lint-docs-drift.sh -- README.md with .github/CI.md, and
+# .github/workflows/, describe the same pipeline.
 #
 # The rule and the reasoning live in ci/linter/workflow_policy.py (subcommand
 # `docs`); this wrapper exists so run-all.sh picks the check up by glob and
@@ -28,10 +28,10 @@
 . "$(git rev-parse --show-toplevel)/ci/linter/lib.sh"
 
 FILES=()
-lint_files_into FILES '^(\.github/workflows/.*\.ya?ml|README\.md)$' "$@"
+lint_files_into FILES '^(\.github/workflows/.*\.ya?ml|README\.md|\.github/CI\.md)$' "$@"
 [ "${#FILES[@]}" -gt 0 ] || { echo "lint-docs-drift: no workflow or README changes"; exit 0; }
 
 need python3 "apt-get install python3"
 # Whole-tree by nature: the check compares two SETS, so a narrowed file list
 # would let a workflow deletion pass whenever README.md was the only file staged.
-exec python3 "$(git rev-parse --show-toplevel)/ci/linter/workflow_policy.py" docs
+lint_workflow_policy docs

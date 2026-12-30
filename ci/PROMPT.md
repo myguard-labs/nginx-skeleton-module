@@ -42,7 +42,7 @@ boundary.**
 | 2 | 6–7 | toolchain: linters, configs, hook | PR1 |
 | 3 | 8–12 | the decision seam, layout, `src/` | PR1 |
 | 4 | 13–16 | runner identity, long-runner demotion, orchestrator | PR1 |
-| 5 | 17–29 | workflows, tests, fuzzing, caching, linter retarget, lanes | PR2 |
+| 5 | 17–29 | workflows, tests, fuzzing, caching, linter retarget, PR speed | PR2 |
 | 6 | 30–35 | depth pass, close out, docs, report | PR3 |
 | 7 | 36–42 | aftermath: reviews, soaks, scheduled lanes, residue, gitlink | PR3 |
 
@@ -52,7 +52,7 @@ partial one.
 | PR | Steps | What it is |
 |---|---|---|
 | PR1 | 6–16 | toolchain, seam, `ci/` layout, runner identity, demotion, orchestrator |
-| PR2 | 17–29 | workflow set, badges, test layers + mutations, fuzz, coverage, caching, linter retarget, lanes |
+| PR2 | 17–29 | workflow set, badges, test layers + mutations, fuzz, coverage, caching, linter retarget, PR speed |
 | PR3 | 30–42 | depth pass, close out, docs, memory, aftermath, gitlink |
 | REF | 33 | skeleton feedback PR — against the reference, not the target |
 | PR4 | — | optional, at most one: cleanup falling out of PR1–PR3 |
@@ -379,7 +379,7 @@ ci/tools/prompt-section.sh --hash          # in the REFERENCE checkout
    | 30 | 26 | coverage |
    | 32, 33, 34 | 6, 7, 27 | **split**: install+configs and the hook moved to phase 2; retargeting stayed |
    | 31, 35 | 28 | merged: caching and the speed budget |
-   | 36, 37, 38 | 29 | merged: measure, lane, write the map |
+   | 36, 37, 38 | 29 | measure, then move or merge jobs |
    | 39–43 | 30 | merged: one depth audit, five subjects |
    | 45, 46, 47 | 31 | merged: the gates that drift |
    | 48 | 32 | CI shape |
@@ -412,8 +412,8 @@ ci/tools/prompt-section.sh --hash          # in the REFERENCE checkout
      `ci/linter/selftest.sh` plus `ci/linter/fixtures/policy/`.
    - **Runner identity** (step 13) — any change touching a `runs-on` or
      `SELF_HOSTED_ALLOWED`. Run probes 1 and 2. A single-change sync is the
-     likeliest way an inline pool or a fork ternary re-enters a target step 13
-     already cleaned.
+     likeliest way an inline pool or a selector without the fork test re-enters a
+     target step 13 already cleaned.
    - **No `src/`** (step 12) — everything scoped to `src/` selects nothing and
      reports success.
    - **File discovery that cannot fail** (step 27) — `grep -n 'mapfile.*< <(' ci/linter/lint-*.sh`.
@@ -462,7 +462,7 @@ patterns in scripts), paths, runner expression, port bands, version pins. Keep t
 reference's thresholds unless you record why not.
 
 Two consistency gates that fail late otherwise: `lint-docs-drift` compares the
-workflow set against the README's `## CI` table, so a new or renamed workflow needs
+workflow set against the table in `.github/CI.md`, so a new or renamed workflow needs
 its row in the same commit; and `run-all.sh` reads `git ls-files`, so a **new
 untracked file is invisible to the linter** — stage it before trusting a clean run.
 
@@ -610,8 +610,8 @@ is the thing an adopter copies first.
 
 Under `POOL_OWNED=no`, these hold for the whole run and are not revisited:
 
-- every `runs-on` is the approved `fromJSON(vars.POOL || '["ubuntu-latest"]')`
-  selector, which resolves to `ubuntu-latest` while `POOL` is unset (step 13)
+- every `runs-on` is the approved selector of step 13, which resolves to
+  `ubuntu-latest` while `POOL` is unset
 - `SELF_HOSTED_ALLOWED = False` in `ci/linter/workflow_policy.py`, and the
   `POOL` repo variable is never set (step 13)
 - no step may introduce a self-hosted selector "temporarily to measure something".
@@ -713,7 +713,7 @@ step and not one per phase.
       barrier A: step 13 complete before step 14
       barrier B: step 15 double-run proof pasted before step 16
 [ ] PR2: steps 17-29 — workflows, badges, test layers + mutations, fuzz, coverage,
-      caching, linter retarget, lanes
+      caching, linter retarget, PR speed
 [ ] REF: step 33 — skeleton findings PR, or evidence-based no-op
 [ ] PR3: steps 30-42 — depth pass, close out, docs, memory, aftermath, gitlink
 ```
@@ -1037,14 +1037,14 @@ grep -rnE "runs-on:|vars\\.POOL" .github/workflows/
 in a `POOL` repo variable, read at dispatch:
 
 ```yaml
-runs-on: ${{ fromJSON(vars.POOL || '["ubuntu-latest"]') }}
+runs-on: ${{ fromJSON(!github.event.pull_request.head.repo.fork && vars.POOL || '["ubuntu-latest"]') }}
 ```
 
 Set `POOL` and the job runs on that pool; leave it unset and it falls back to
 `ubuntu-latest`. **That makes the workflows portable by construction** — an
 adopter copying them unedited gets hosted runners, because an unset variable is
-the safe arm. This replaced 15 copies of a `builder02` fork ternary; do not
-reintroduce one.
+the safe arm. A pull request from a fork gets a hosted runner too, as long as it
+leaves the workflows alone.
 
 **So the old portability hazard is gone, and step 13 is now short:**
 
@@ -1052,7 +1052,7 @@ reintroduce one.
 |---|---|
 | owns no self-hosted pool | **nothing.** Leave `POOL` unset. Confirm `SELF_HOSTED_ALLOWED = False` in `workflow_policy.py` |
 | owns a pool | set `POOL` in the repo's Actions variables to its own label list; set `SELF_HOSTED_ALLOWED = True` |
-| workflows carry an inline pool or a fork ternary | copied from an older revision — rewrite to the selector above |
+| workflows carry an inline pool, or a selector without the fork test | copied from an older revision — rewrite to the selector above |
 
 `SELF_HOSTED_ALLOWED` is the checker's half of the same decision. Left `True` in
 a hosted-only target it approves a self-hosted selector nobody intended; left
@@ -1060,11 +1060,11 @@ a hosted-only target it approves a self-hosted selector nobody intended; left
 not the access control — GitHub's fork-PR approval policy is — it is the check
 that the tree says what the owner meant.
 
-**Fork trust is no longer expressed in the workflows.** The old ternary sent
-fork PRs to hosted runners; that decision now lives in the repo's Actions
-setting (`Require approval for all external contributors`), because a repo
-variable is readable by a fork-PR run and cannot gate anything. Two consequences
-an adopter must not miss:
+**The selector does not protect the pool from a fork that edits a workflow.**
+GitHub runs the pull request's copy of the workflows, so such a fork writes its own
+`runs-on`. The real protection is the repo's Actions setting `Require approval for
+all external contributors`, and a reviewer who reads the workflow changes before
+approving. Two consequences an adopter must not miss:
 
 - **Check the approval policy is set**, or a fork PR runs unreviewed on the
   pool. Verify, do not assume:
@@ -1073,16 +1073,16 @@ an adopter must not miss:
 - **`pull_request_target` stays forbidden** and `check_runners` enforces it.
   It runs the base repo's workflow with full secrets against fork code, reads
   `vars.POOL` like any other job, and the approval policy does not gate it.
-  It is the one remaining way fork code reaches the pool.
+  With it, fork code reaches the pool without anyone approving it.
 
 **Then verify, both directions.** A grep proving no machine name is present says
 nothing about whether the *checker* agrees with the ownership decision.
 
 ```sh
-# 1. no selector has drifted back to an inline pool or a fork ternary
-grep -rnE "runs-on:.*(self-hosted|fork)" .github/workflows/
-#    -> MUST be empty for every target, pool-owned or not. The approved
-#       selector names no pool and no fork arm.
+# 1. no inline pool, and no selector that gives a fork the pool
+grep -rn "runs-on:.*self-hosted" .github/workflows/
+grep -rn "vars\.POOL" .github/workflows/ | grep -v "head\.repo\.fork &&"
+#    -> both MUST be empty for every target, pool-owned or not.
 
 # 2. the checker implements the ownership decision from step 3
 cat > .github/workflows/_probe.yml <<'EOF'
@@ -1110,7 +1110,7 @@ on:
     - cron: "0 4 * * 1"
 jobs:
   p:
-    runs-on: ${{ fromJSON(vars.POOL || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(!github.event.pull_request.head.repo.fork && vars.POOL || '["ubuntu-latest"]') }}
     steps:
       - run: echo probe
 EOF
@@ -1132,11 +1132,10 @@ not a reason to point a `runs-on` at hardware you do not control.
 
 **Only under `POOL_OWNED=yes`** is self-hosted available at all, and then it is
 opt-in: set the `POOL` variable and flip `SELF_HOSTED_ALLOWED`, never smuggled
-into the port. Fork trust is not expressed in the workflow — `vars.POOL` is
-readable by a fork-PR run and gates nothing — so it rests entirely on the repo's
-fork-PR approval policy plus the `pull_request_target` ban. Confirm the approval
-policy is `all_external_contributors` before setting `POOL`. Then read steps
-28–29 in full.
+into the port. The fork test in the selector is no protection against a fork that
+edits a workflow: that rests on the repo's fork-PR approval policy, a review of the
+workflow changes, and the `pull_request_target` ban. Confirm the approval policy is
+`all_external_contributors` before setting `POOL`. Then read steps 28–29 in full.
 
 "The target is ours and shares our build host" is a claim about **hardware and
 runner registration**, not about the GitHub org. A myguard-owned repo whose CI has
@@ -1160,17 +1159,15 @@ removing long-runners later means every PR in this job — including PR1's own �
 drags a soak behind it. Demoting first means the orchestrator is never built around
 one.
 
-**Bounded belongs in the PR lane; unbounded never does.** The split is the job's
-*wall-clock bound*, not its tool name — "fuzzing.yml" says nothing about duration.
+**The PR lane checks the change; CI Deep checks everything else.** A bound is not a
+reason to stay: a 60s soak or a 120s fuzz run on every PR costs more than the build
+and rarely says anything about the diff.
 
-- **Bounded** — an explicit cap in the low minutes: a fuzz smoke run at
-  `-max_total_time=120`, a targeted ASan/UBSan build, a Valgrind pass over one
-  deterministic scenario. Legitimate PR-lane members. The reference runs fuzz and
-  Valgrind this way, and that is correct — a two-minute libFuzzer pass catches the
-  regression the PR just introduced, cheaply.
-- **Unbounded** — a campaign, soak, stress run, or any job whose duration is set by
-  "how long we let it run" rather than a budget: `schedule:` + `workflow_dispatch:`
-  only. Never `pull_request:`, and never a member `ci.yml` invokes.
+- **PR lane** — lint, one build on the main server, the unit, Test::Nginx and runtime
+  suites, the static scanners; and only when the source changed, the same suite under
+  ASan/UBSan and a replay of past crashes and the fuzz corpus (seconds).
+- **CI Deep** (`schedule:` + `workflow_dispatch:`) — other servers and versions, other
+  platforms, 32-bit, soaks, Valgrind, timed fuzzing, CodeQL, coverage, benchmarks.
 
 For every workflow on step 3's long-runner list, read the **actual bound** and act:
 
@@ -1182,13 +1179,14 @@ done
 
 `timeout-minutes:` is a ceiling, not a duration — it says when CI gives up, not what
 the job costs. A 45-minute timeout on a 3-minute Valgrind pass is normal and is not
-evidence of a long-runner. **No explicit bound = unbounded.**
+evidence of a long-runner.
 
-Unbounded → `schedule:` + `workflow_dispatch:`, and it keeps its badge and `## CI`
-table row. This does **not** weaken rule 2: the job is **moved, never deleted, never
+A demoted check goes to `ci-deep.yml` and keeps its row in `.github/CI.md`. It is a
+`workflow_call` file that `ci-deep.yml` calls, never a second copy of its steps: two
+copies drift, and the reference once fuzzed one of its two targets only on PRs. This does **not** weaken rule 2: the job is **moved, never deleted, never
 `continue-on-error`'d**. Phase 7 is where it is exercised and its conclusions read.
 
-The reason is throughput. An unbounded job returns its verdict long after the merge
+The reason is throughput. A slow job returns its verdict long after the merge
 decision it would inform, so parking one in the PR gate converts every merge into a
 wait for information arriving too late to use. On the scheduled lane it keeps full
 value — a finding becomes a tracked follow-up instead of a blocked PR.
@@ -1197,13 +1195,11 @@ Measured across the derived modules 2026-08-10: 36 of 41 long-runner workflows w
 already `schedule`/`dispatch`/`call`-only. The 5 carrying `pull_request:` directly
 (`coraza-nginx` asan+fuzzing+valgrind, `nginx-http-sentinel-module`
 fuzzing+valgrind, `http-zstd` fuzzing+valgrind) are what this step prevents
-recurring — check each against the bounded/unbounded split rather than assuming the
-filename settles it.
+recurring.
 
-**Acceptance:** every workflow on step 3's long-runner list classified bounded or
-unbounded with its actual bound quoted; every unbounded one carrying only
-`schedule:`/`workflow_dispatch:`; none deleted; each still holding its badge and
-table row.
+**Acceptance:** every workflow on step 3's long-runner list named with its
+destination; none deleted; each called by `ci-deep.yml`, holding its table row; and
+a dispatched CI Deep run on the branch in which every moved check ran.
 
 ## 15 — Add `workflow_call:` to every member, add `ci.yml`, prove the double-run
 
@@ -1273,7 +1269,8 @@ on the merge commit, against a tree identical to the PR head that already passed
 two runs get different concurrency keys, so `cancel-in-progress` cannot collapse
 them, and both are green — the only symptoms are the bill and a README that no longer
 describes what runs when. Measured on `nginx-cache-turbo-module` 2026-08-10: all six
-members carried both.
+members carried both. A `schedule:` or `workflow_dispatch:` of a member goes too: only
+`ci.yml` and `ci-deep.yml` decide when it runs, and `ci-cadence` checks that.
 
 **This is the point of no return**, and the only action in the job that can leave the
 repo with *no* PR gate at all. Do not take it until step 15 showed **every** member
@@ -1322,8 +1319,8 @@ Two things that break a called workflow and not a standalone one:
   triggering. Gates move to a `changes` job in the orchestrator with an explicit
   job-level `if`. See step 29 rule 8.
 
-A second entry point that is not `pull_request:` (a `schedule:`, a
-`workflow_dispatch:`) is fine and normal.
+A `schedule:` or `workflow_dispatch:` is fine on a workflow that nothing calls, such
+as `ci-deep.yml` and `bump.yml`.
 
 **Acceptance:**
 
@@ -1339,8 +1336,8 @@ grep -lEi 'valgrind|helgrind|drd|fuzz|soak|stress' .github/workflows/*.yml \
   | grep -vE '/(ci|ci-deep)\.yml$' \
   | xargs -r grep -lE '^\s*pull_request:'              # -> empty
 
-# every long-runner-named member of the PR lane, with its actual bound. Not
-# expected empty — the reference calls fuzzing.yml and valgrind.yml bounded.
+# every long-runner-named member of the PR lane. fuzzing.yml is expected, called
+# with fuzz_seconds 0: it only replays.
 for w in $(yq -r '.jobs[].uses // empty' .github/workflows/ci.yml \
            | grep -Ei 'valgrind|helgrind|drd|fuzz|soak|stress'); do
   echo "== $w"; grep -nE 'max_total_time|runs=|-runs|iterations|timeout=' "$w"
@@ -1357,7 +1354,7 @@ it before opening PR2.**
 # Phase 5 — Adoption
 
 **PR2.** Thirteen steps: the workflow set, the four test layers with their mutation
-passes, fuzzing, coverage, caching, the linter retarget, and lane topology.
+passes, fuzzing, coverage, caching, the linter retarget, and PR speed.
 
 Two rules from the front matter that bite hardest here, repeated because a worker
 reading only this phase must not miss them:
@@ -1375,22 +1372,22 @@ The **rejected-test list** (front matter) applies to every test written in steps
 
 | Workflow | What it must gate in the target |
 |---|---|
-| `ci.yml` | orchestrator; the ONLY `pull_request` entry point |
+| `ci.yml` | the ONLY `pull_request` entry point: `ci-changes.sh` selects, `gate` sums up |
 | `lint.yml` | the `ci/linter/` gate, hosted runner |
-| `build-test.yml` | build, `.so` dlopens, bad config rejected, `-T` survives merged multi-context config, `-Werror`, Test::Nginx, ASan+UBSan, **unit suite native AND 32-bit** |
-| `asan.yml` | ASan/UBSan request-storm soak, static `--add-module` |
-| `fuzzing.yml` | replay every past crash, then fresh fuzz |
-| `valgrind.yml` | memcheck soak |
+| `build-test.yml` | build, `.so` dlopens, bad config rejected, `-T` survives merged multi-context config, `-Werror`, Test::Nginx, runtime suite, unit suite native and (CI Deep) 32-bit |
+| `asan.yml` | the test suite under ASan/UBSan, static `--add-module`; request storm in CI Deep |
+| `fuzzing.yml` | replay every past crash and the corpus; fresh fuzz of **every** target in CI Deep |
+| `valgrind.yml` | the Test::Nginx suite and a request storm under memcheck and helgrind, judged by the reports; CI Deep only |
 | `security-scanners.yml` | flawfinder ≥4 blocks, clang-tidy blocks (checks pinned in `.clang-tidy`), **`gcc -fanalyzer` blocks**, semgrep ≥WARNING |
-| `codeql.yml` | CodeQL over the **module TU only** |
-| `ci-deep.yml` | monthly: long fuzz, memcheck, helgrind, nginx mainline+stable+angie matrix |
-| `bump.yml` | weekly pin bump + `ci/vendor/nginx-tests` submodule update |
+| `codeql.yml` | CodeQL over the **module TU only**, red on a finding and when a source is not in the database; CI Deep only |
+| `ci-deep.yml` | monthly and by hand, whole or one `part`: calls the files above with full settings, on nginx mainline+stable+angie; coverage |
+| `bump.yml` | weekly pin bump as a pull request with a signed commit; a newer `ci/vendor/nginx-tests` is only named in it |
 
 Also port, adapting paths: `.github/versions.env` (single source of truth for
 version **and sha256** pins — tarballs verified by digest, not version string),
 `.github/scripts/{load-versions,compute-versions,fetch-verify}.sh`,
 `.github/scripts/release-keys/`, `.github/actions/build-cache/`, and the tooling
-tests in `ci/tests/tools/`, which `build-test.yml` runs.
+tests in `ci/tests/tools/`, which `lint.yml` runs.
 
 **The digest in `versions.env` is only as good as the moment it was taken.** It proves
 that a later build gets the bytes the bump saw. `fetch-verify.sh` therefore checks the
@@ -1405,7 +1402,7 @@ that is always red is one nobody opens.
 reason is an organisation policy that allows an action by exact sha: any other sha is a
 startup failure with no log.
 
-**Anything newly ported that is unbounded goes straight to the scheduled lane** —
+**Anything newly ported that is not a quick check of the change goes to CI Deep** —
 step 14's split applies to arrivals, not only to what the target already had.
 
 ### Three lenses that are easy to port as decoration
@@ -1423,9 +1420,10 @@ specific way of reporting clean while measuring nothing.
   `bits/libc-header-start.h`, a fatal include error, not a link error) and a
   `run.sh clean` first — the native run just left 64-bit `*.o` in the same
   directory, and relinking them either fails on mixed ELF classes or silently
-  passes against stale objects. Its limit: the build tree is configured for amd64, so
-  `NGX_PTR_SIZE` and the `NGX_MAX_*_VALUE` macros keep 64-bit values, and code that
-  depends on them is not tested by this run.
+  passes against stale objects. The build tree is configured for amd64;
+  `ci/tests/unit/abi/ngx_auto_config.h` comes before `objs/` and corrects
+  `NGX_PTR_SIZE` and the `NGX_MAX_*_VALUE` macros. Without it `ngx_atoi()` refuses
+  every number. `abi/check.c` stops the build when the sizes do not fit the compiler.
 - **`gcc -fanalyzer`** (`security-scanners.yml`, via `ci/tools/fanalyzer.sh`).
   A second engine, not a clang wrapper: the two overlap partly and each catches
   leaks the other misses. Three traps, all of which exit 0 having proven nothing.
@@ -1472,7 +1470,7 @@ Rule 2 lives here — this step decides whether the rollout reduces coverage.
 carries a `runtime-tests.yml` with no reference equivalent; two carry a `bump.yml`
 the other six lack. For each, decide and write down which:
 
-- **keep as-is** — it gates something real. Give it a `## CI` row and a badge at
+- **keep as-is** — it gates something real. Give it a row in `.github/CI.md` and a badge at
   step 20, and add it to `skeleton-findings.md` for step 33.
 - **fold into a reference workflow** — it duplicates a gate under another name.
   State what moved where.
@@ -1493,9 +1491,10 @@ module regression and is not one.
 
 Presence of `TEST_NGINX_PORT` is not the check. The check is a **distinct job-level
 band** per workflow (the reference uses `TEST_BASE_PORT` 19200 in `build-test.yml`,
-19400 in `ci-deep.yml`), verified by `ci/tools/max-port.sh` **before the first step
+19400 in `ci-deep.yml`) of 64 ports, verified by `ci/tools/max-port.sh` **before the first step
 that binds it** — which means before `prove`, not merely before the runtime driver.
-Any binder counts, not just the runtime driver: `prove` binds too. The reference
+Any binder counts, not just the runtime driver: `prove` binds too, and so does a
+script of `ci/tools/` that starts a server, which `ci-ports` finds by itself. The reference
 shipped this in the wrong place until 2026-08-02;
 `fixtures/policy/verify-after-bind` is the negative control that keeps it right.
 
@@ -1506,41 +1505,37 @@ already immune; leave it and say so.
 `max-port.sh` runs **before** the first step that binds — quote the step order from
 the YAML, not the presence of the verify step.
 
-## 20 — Badges and the `## CI` table
+## 20 — Badges and the table in `.github/CI.md`
 
 The one thing every reader sees first.
 
 ```text
-Build&Test, Security Scanners, Fuzzing, Valgrind, CodeQL, A/UBSan, CI Deep
+CI, CI Deep
 ```
 
-with Lint inserted where the `## CI` table puts it, and the two kept in lockstep.
+A `workflow_call` file has no runs of its own, so a badge for it never shows a result.
+Only `ci.yml` and `ci-deep.yml` get one.
 
-The label text is part of the convention. Measured 2026-08-03: a derived module had
-all seven badges in the correct order but wrote `Build & Test` for `Build&Test` and
-`Security scanners` for `Security Scanners`. Match spelling and capitalisation
-character for character, so a diff across modules shows real differences only.
-
-**This label text lives in exactly two places: the README badge row and the `## CI`
-table. It is NOT a job name.** Do not "correct" a `ci.yml` caller job name to match a
-badge — the reference deliberately sets no `name:` on those caller jobs, so each
-context stays `<called workflow's own name> / <job name>`. Renaming a caller job
+**Job names are not labels.** Do not "correct" a `ci.yml` caller job name to match a
+label. Renaming a caller job
 silently changes the check context, orphaning whatever the branch ruleset requires,
 and the PR then blocks forever on a check nothing will produce (same failure as step
 16's rename warning, reached by a different route). Measured on `nginx-zstd-module`
 2026-08-22.
 
-- badge row order == `## CI` table order == the list above
-- an **extra** workflow kept at step 18 goes at the END of both lists, after CI
-  Deep, so the shared prefix stays comparable across modules
+- badge order == the list above; the table has a row for every workflow file
+- the README is for users of the module: badges and a link; the CI text is in
+  `.github/CI.md`
+- an **extra** workflow kept at step 18 goes at the END of the table, and of
+  the badges if it has runs of its own, so the shared prefix stays comparable
 - every badge must resolve to a workflow that exists — one for a deleted workflow
   renders a permanent grey "no status" and is worse than no badge
 - **the URL owner/repo is the target's**, not `myguard-labs/nginx-skeleton-module`.
   A copied badge row pointing at the reference renders green while telling you
   nothing about the target.
 
-**Acceptance:** every badge resolves to a real workflow in the target's own repo; CI
-table and badge row in identical order and spelling; `lint-docs-drift.sh` green in
+**Acceptance:** every badge resolves to a workflow in the target's own repo that has
+runs of its own; the table names every workflow file; `lint-docs-drift.sh` green in
 both directions; and — if this step touched any name in `ci.yml` — the ruleset's
 required contexts still all have a matching `<caller job name> / <job name>` the
 branch produces (the diff from step 16's acceptance addition).
@@ -1679,8 +1674,7 @@ proves nothing about the target.
   literal arrives, so coverage is the wrong instrument — the question is how much of
   the table the fuzzer ever reaches.
 
-**Keep the fresh-fuzz run bounded** (step 14): a `-max_total_time` in the low
-minutes on the PR lane, the campaign on `ci-deep.yml`.
+**The PR lane only replays** (step 14); timed fuzzing is on `ci-deep.yml`.
 
 **Acceptance is conditional:** with a reachable seam, the fuzz target builds and
 links the target's real `*_scan.c`, by grep, and the target-derived corpus and
@@ -1691,9 +1685,10 @@ substitute fuzz target was created, and the step is explicitly degraded.
 
 Two gates that are green by default and prove nothing by default.
 
-- **Replay-then-fuzz order in `fuzzing.yml`**: recorded regressions first (fast,
-  deterministic), then the time-boxed fresh run. A crash that returns must fail in
-  seconds, not after the fresh budget.
+- **Replay-then-fuzz order in `ci/fuzz/run.sh`**: recorded regressions first (fast,
+  deterministic), then the timed run. A crash that returns must fail in
+  seconds, not after the fresh budget. A file that no target reads (a corpus
+  directory without a target, a directory in `regressions/`) must fail the run.
 - **The ASan soak (`asan.yml`) must drive the module's real request shape** — its
   directives enabled, its body path exercised — not a default config where the
   handler never runs. Verify it reaches the module with evidence: a counter, a log
@@ -1716,7 +1711,7 @@ Each is a file that keeps reporting success while pointed at the wrong target:
 - `valgrind.supp` — needs **target-specific** nginx-core suppressions. A copied one
   can suppress the module's own errors.
 - `codeql.yml` — the TU filter needs the target's file names, or CodeQL analyses
-  nothing and passes.
+  nothing and passes. `ci/tools/check-codeql-db.sh` looks for every `src/*.c`.
 - `ci-deep.yml` — the matrix needs the target's nginx/angie compatibility range, not
   the reference's.
 
@@ -1738,7 +1733,9 @@ suite. `COVERAGE_FAIL_UNDER` exists for a target that decides otherwise.
 
 Watch the option spelling: `--gcov-object-directory` fails argparse on gcovr below
 7.0. The condition is the gcovr major version the job actually runs, not whether a
-pin exists. `--object-directory` is accepted by both.
+pin exists. `--object-directory` is accepted by both. It names the directory where
+the compiler ran, `$BUILD`: from another one gcov does not find the nginx headers, and
+gcovr stops, or drops the lines of that object when told to ignore the error.
 
 **Acceptance:** the reported figure moves when a test is deleted (prove it, then
 restore); the filter names the target's `src/`.
@@ -1879,11 +1876,10 @@ exactly the flags that can silently turn a checker into a no-op. Then run with t
 checkers failing at once and confirm both appear and both are named in the
 `== FAIL:` line.
 
-## 29 — Measure durations, build the lanes, write the map
+## 29 — Measure durations, keep the PR lane small
 
 CI wall-clock on a self-hosted host is dominated by jobs QUEUEING for a
-label-matching slot. **Hosted-only targets skip the lane work** — say so and record
-the measurements anyway.
+label-matching slot, so the number of jobs matters as much as their length.
 
 ```sh
 gh run view <id> -R <owner>/<repo> --json jobs \
@@ -1896,47 +1892,34 @@ Keep `startedAt`/`completedAt`, not just durations — the gaps show queueing. C
 the real slots too — `systemctl list-units | grep ci-ephemeral` (six on the
 reference's host) — and check `/proc/loadavg` before trusting any timing.
 
-**Then build the lanes.** At most four.
+**Then keep the PR lane small enough to need no lane map.** The reference starts at
+most four self-hosted jobs per PR, all at once.
 
-1. Identify the longest single **job**. That is the budget; no arrangement finishes
-   sooner. Chain **nothing** behind it. Pairing the longest job with a follow-up "to
-   keep the lane busy" is the most common way this gets worse — it is what put the
-   reference's lane A at 348s against a 268s budget.
-2. Build the **fewest lanes that fit**, four maximum, each a chain of `needs:` where
-   a long job releases its slot to a shorter independent follow-up. No lane exceeds
-   the budget. Three that fit beat four that also fit.
-3. Does not fit in four? Move a check out-of-band (monthly), time-box it, or put it
-   on a hosted runner — not "add a fifth".
-4. **A lane is not a slot.** Count real slots, and remember a reusable workflow fans
-   out: the reference's Build&Test is *five* jobs, so observed peak is 7 against 6
-   slots. Brief oversubscription at t=0 is acceptable; writing "caps peak at three"
-   when it is seven is not.
-5. Hosted jobs (lint, CodeQL) take no self-hosted slot and are **not laned at all** —
-   no `needs:`, start immediately.
+1. Identify the longest single **job**. Longer than about five minutes: move the part
+   that is not about the change to CI Deep, or split what is left.
+2. One build per server. Unit, Test::Nginx and runtime suites are steps of one job,
+   not three jobs that each build again.
+3. Chain with `needs:` only in `ci-deep.yml`, to keep about four runners busy.
+4. A reusable workflow with a matrix is several jobs. Count jobs, not files.
+5. Hosted jobs (lint, CodeQL) take no self-hosted slot and start immediately.
 6. Follow-ups use `if: ${{ !cancelled() }}` so a failing first check does not
    suppress an unrelated second one, and so a chain survives an earlier job being
    *skipped* by a changed-files gate.
 7. Concurrency groups must not collide. A called workflow inherits the caller's
    `github.workflow`/`github.ref`; an identical group string makes a member cancel
    its own caller and a whole lane dies before it starts. Prefix the orchestrator's
-   group distinctly.
-8. Path-gating a reusable workflow does not work. Gates move to a `changes` job in
-   the orchestrator with an explicit job-level `if`. That diff job must **fail
-   loudly** on an unusable diff, never fall through to "no relevant changes" —
-   failing open skips the sanitizer on exactly the PRs that need it.
+   group distinctly. CI Deep never cancels a running run.
+8. Path-gating a reusable workflow does not work. `ci/tools/ci-changes.sh` decides in
+   the `changes` job, and each caller job has an explicit `if`. Its patterns name what
+   may be **skipped**, so an unknown path runs the check, and a diff that cannot be
+   computed is red.
+9. `gate` is the one required check. It fails when a selected job was skipped, so a
+   typo in an `if:` is not green. A new job goes in its `needs:`; a test holds that.
 
-**Write the lane map into the orchestrator header.** A deliverable, not a note: the
-header comment is the **only** place this design is written down. It carries the lane
-map, the measured durations, the run ID and date they came from, and the command to
-re-derive them. **Any lane change rewrites that comment in the same commit** — a
-stale lane map reads as measurement and gets trusted. Record the same map in the
-memory mirror.
-
-**Acceptance:** a per-job table with `startedAt`/`completedAt`, the run ID and date,
-and the slot count; no lane exceeds the budget; the fullest lane's headroom stated;
-rules 4–8 each answered against the target's own YAML; the header comment contains
-the map, run ID and date, and the re-derive command reproduces them. **PR2 is now
-complete — merge it before opening PR3.**
+**Acceptance:** a per-job table with `startedAt`/`completedAt`, the run ID and date;
+rules 4–9 each answered against the target's own YAML; a documentation-only PR in
+which only `changes`, Lint and `gate` ran. **PR2 is now complete — merge it before
+opening PR3.**
 
 ---
 
@@ -2095,8 +2078,7 @@ the count, string, rate or timing it asked for.
 
 Only with numbers from `gh run list`:
 
-- Re-check step 29's lane topology against **measured** wall-clock, not the estimates
-  in place when it was written. Lanes drift as tests are added.
+- Re-check step 29 against **measured** wall-clock. The PR lane grows as tests are added.
 - Confirm exactly one `pull_request:` entry point still holds, and that every member
   is reached — a member called by nobody keeps a stale-green badge and goes grey only
   when deleted. Re-run the double-run proof if anything moved.
@@ -2139,7 +2121,7 @@ re-deriving.
 
 **Docs.**
 
-- README: the badge row, `## CI` table, layout tree, Requirements and Linting section
+- README: the badge row; `.github/CI.md`: the table; README: layout tree, Requirements and Linting section
   (linking `ci/linter/README.md`) are rewritten, not appended to. The rest of a README
   that already has content — directives, examples, install notes — is the target's and
   stays as it is.
@@ -2148,7 +2130,7 @@ re-deriving.
 
 **Memory mirror.** Skip only for an external target with no mirror, and say so.
 
-- `index.md` — layout, lane map, measured times, **and the skeleton commit you
+- `index.md` — layout, measured times, **and the skeleton commit you
   adopted from**. That anchor is what phase 0's forwarding route depends on.
 - `issues.md` — everything in `adoption-findings.md` that is still open.
 - `lessons.md` — every trap that cost a red CI round-trip, `[RECURRING]` if it has
@@ -2169,7 +2151,7 @@ Without it, the next session cannot tell a completed adoption from an abandoned 
 and re-runs all 43 steps.
 
 **Acceptance:** `lint-docs-drift.sh` green in both directions — every workflow has a
-`## CI` row and every row a workflow; the adopted skeleton SHA is in `index.md`;
+row in `.github/CI.md` and every row a workflow; the adopted skeleton SHA is in `index.md`;
 every open item from `adoption-findings.md` appears in `issues.md`; `ci/.adopted`
 exists with all four fields.
 

@@ -28,15 +28,20 @@ cat >"$work/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 if [ "$1 $2" = "release list" ]; then
-    printf '%s\n' v1.2.0 v2.1.0
+    printf '%s\n' ${GH_TAGS:-v1.2.0 v2.1.0}
 elif [ "$1" = api ] && [ "${*: -2:1}" = -q ]; then
     query="${*: -1}"
-    if [ "$query" = .object.type ]; then
-        echo commit
-    elif [[ "$*" = *v1.2.0* ]]; then
-        printf 'a%.0s' {1..40}; echo
-    elif [[ "$*" = *v2.1.0* ]]; then
-        printf 'b%.0s' {1..40}; echo
+    [ "$query" = '.object | .type + " " + .sha' ] || exit 1
+    sha() { printf "$1%.0s" {1..40}; echo; }
+    # An annotated tag, c..., names commit a...
+    if [[ "$*" = */git/tags/cccc* ]]; then
+        echo "${GH_TAG_OF:-commit} $(sha a)"
+    elif [[ "$*" = */git/ref/tags/*1.2.0* ]]; then
+        echo "tag $(sha c)"
+    elif [[ "$*" = */git/ref/tags/v2.1.0* ]]; then
+        echo "commit $(sha b)"
+    elif [[ "$*" = */git/ref/tags/v1.9* ]]; then
+        echo "commit $(sha d)"
     else
         exit 1
     fi
@@ -112,6 +117,24 @@ if output="$(cd "$work/repo" && PATH="$work/badgrep:$work/bin:$PATH" \
     echo "FAIL: scan error reported success"; exit 1
 fi
 printf '%s\n' "$output" | grep -q '^FATAL: scanning .github/ for action pins failed (rc=2)$'
+
+# A tag that names no commit fails the bump, and a release tag with characters that
+# perl would run is passed over.
+printf 'steps:\n  - uses: actions/example@%s # v1\n' 1111111111111111111111111111111111111111 \
+    >"$work/repo/.github/workflows/test.yml"
+cp "$work/repo/.github/workflows/test.yml" "$work/one.yml"
+for env in GH_TAG_OF=tree 'GH_TAGS=v1.9};system("touch\x20pwned");#'; do
+    if output="$(cd "$work/repo" && env "$env" PATH="$work/bin:$PATH" bash ci/tools/bump-actions.sh)"; then
+        echo "FAIL: $env reported success"; exit 1
+    fi
+    cmp "$work/one.yml" "$work/repo/.github/workflows/test.yml"
+    [ ! -e "$work/repo/pwned" ]
+done
+
+# 1.2.0 is the higher one: not v1.1.9, a newer backport, nor its own candidate, and
+# the "v" does not count.
+(cd "$work/repo" && GH_TAGS="v1.1.9 1.2.0 v1.2.0-rc.1" PATH="$work/bin:$PATH" bash ci/tools/bump-actions.sh >/dev/null)
+grep -q 'actions/example@a\{40\} # 1.2.0$' "$work/repo/.github/workflows/test.yml"
 
 # No pins at all is a clean no-op (grep's "no match" exit 1 is not an error).
 rm "$work/repo/.github/workflows/test.yml"

@@ -58,7 +58,9 @@ def main() -> int:
             if arg in ("-o", "-MF", "-MT", "-MQ"):
                 skip_next = True
                 continue
-            if arg in ("-c", "-w") or arg.startswith(("-M", "-Wp,-M", *HIDES_FINDINGS)):
+            if arg in ("-c", "-w", "--no-warnings") or arg.startswith(
+                ("-M", "-Wp,-M", *HIDES_FINDINGS)
+            ):
                 continue
             args.append(arg)
 

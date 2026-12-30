@@ -1,0 +1,8 @@
+name: runtime
+on:
+  workflow_call:
+jobs:
+  runtime:
+    runs-on: ubuntu-latest
+    steps:
+      - run: python3 -m py_compile ci/tools/test_runtime.py && prove -v ci/t/

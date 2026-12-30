@@ -34,8 +34,8 @@ did: `["self-hosted","buidler02","lxc"]` is valid JSON and non-empty, so it
 parses, skips the fallback, and queues against a label nobody answers. No
 linter in this repo can see the variable's value.
 What remains spellable, and what this now encodes, is a selector that has
-drifted from the approved form: an inlined label set, a resurrected fork
-ternary, a hand-edited fallback. That drift fails the same way the typo did.
+drifted from the approved form: an inlined label set, a hand-edited
+fallback. That drift fails the same way the typo did.
 
 The GREEN half of this control is the sibling fixture
 `schedule-only-runner-labels-ok` — the same file using the approved selector,

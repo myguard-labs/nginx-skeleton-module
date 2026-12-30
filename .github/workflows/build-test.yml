@@ -1,542 +1,128 @@
-# sync-sha: e3b8dabf4403f42a5259d41361ae790258b27bd8d108a25580e1511ba4b07e08
+# sync-sha: dcf6b3d473b61b696af983fc135d2a06338c2342afcd47202debe5ff20870fad
 name: Build&Test
 
-# The PR gate: everything here must be green to merge. Fast enough to run on
-# every push (target: well under 15 min wall-clock). The expensive dynamic
-# analysis lives in ci-deep.yml (monthly cron + dispatch).
-#
-# Action pins are repeated in every workflow in this repo -- keep them in sync:
-# actions/checkout@v7.0.1        -> 3d3c42e5aac5ba805825da76410c181273ba90b1
-# actions/cache@v6.1.0           -> 55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-# actions/upload-artifact@v7.0.1 -> 043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-
-env:
-  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+# Build one server with the module and run every test on it. CI calls this for
+# nginx mainline. CI Deep calls it for each supported server, with `full`.
 
 on:
-  # Triggered by ci.yml, which lanes the PR suite so peak runner use stays
-  # bounded. No push/pull_request trigger here on purpose: two entry points
-  # would run this twice per PR and defeat the laning.
-  workflow_call: {}
+  workflow_call:
+    inputs:
+      server:
+        description: "A key of .github/versions.env: NGINX_VERSION, NGINX_STABLE or ANGIE_VERSION"
+        type: string
+        default: NGINX_VERSION
+      full:
+        description: Also run the unit tests as a 32-bit binary
+        type: boolean
+        default: false
 
 concurrency:
-  # Prefix must be unique per workflow. As a workflow_call member this inherits
-  # the caller's github.workflow/github.ref, so a group string matching ci.yml's
-  # would cancel the caller rather than a stale copy of this workflow.
-  group: build-test-${{ github.workflow }}-${{ github.ref }}
+  group: build-test-${{ github.workflow }}-${{ github.ref }}-${{ inputs.server }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  validation:
-    name: Validation
-    runs-on: ${{ fromJSON(vars.POOL || '["ubuntu-latest"]') }}
-    timeout-minutes: 15
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install validation tools
-        run: |
-          sudo apt-get -o DPkg::Lock::Timeout=120 update
-          sudo apt-get -o DPkg::Lock::Timeout=120 install -y cppcheck shellcheck
-
-      - name: Validate scripts and source
-        run: |
-          for s in ci/tools/*.sh ci/fuzz/build.sh ci/tests/unit/run.sh ci/tests/tools/*.sh \
-                   ci/linter/*.sh .githooks/pre-commit; do
-            bash -n "$s"
-          done
-          # -S warning, matching ci/linter/lint-sh.sh exactly. The two
-          # thresholds must agree or local-green stops predicting remote-green,
-          # which is the only reason ci/linter/ exists. At the default severity
-          # this step also fails on style/info findings the local gate passes
-          # (SC2015, SC2001), so widening the file list without matching the
-          # severity turns a green tree red for findings nothing else gates on.
-          #
-          # -x + --source-path so `. lib.sh` resolves; without them shellcheck
-          # reports SC1091 on every linter and misses what lib.sh defines.
-          shellcheck -S warning -x --source-path=ci/linter \
-            ci/tools/*.sh ci/fuzz/build.sh ci/tests/unit/run.sh ci/tests/tools/*.sh \
-            ci/linter/*.sh .githooks/pre-commit
-          cppcheck \
-            --enable=warning,performance,portability \
-            --error-exitcode=1 \
-            --suppress=missingIncludeSystem \
-            --suppress=normalCheckLevelMaxBranches \
-            --suppress=unusedFunction \
-            --suppress=unusedStructMember \
-            -I src \
-            src/ ci/tests/unit/
-          # Catches whitespace errors and conflict markers that survived a merge.
-          git diff --check
-
-      - name: Lint workflows
-        run: |
-          # Pinned by version and by a digest committed in this repo; the
-          # script is shared with install-linters.sh.
-          ci/linter/fetch-actionlint.sh "$RUNNER_TEMP"
-          # No -config-file: since the pool moved to the `POOL` repo variable
-          # there are no literal runner labels left to declare, and
-          # .github/actionlint.yaml was removed with them. Passing the flag for
-          # an absent file is exit 3 ("could not read config file"), not a
-          # skip -- a hard failure that has nothing to do with the workflows.
-          # Both extensions: GitHub runs *.yaml workflows too, and a glob of
-          # *.yml alone left one unlinted -- the same blind spot the policy
-          # linters had. nullglob so an absent extension expands to nothing
-          # rather than handing actionlint a literal unmatched pattern.
-          shopt -s nullglob
-          files=(.github/workflows/*.yml .github/workflows/*.yaml)
-          [ "${#files[@]}" -gt 0 ] || { echo "no workflows found" >&2; exit 1; }
-          "$RUNNER_TEMP/actionlint" -color "${files[@]}"
-
-      # The scripts that move pins and authenticate downloads run once a week,
-      # with write access to a branch, and nobody watches that job. These are
-      # their negative controls, against stubs and loopback fixtures.
-      - name: CI tooling tests
-        run: bash ci/tests/tools/run.sh
-
-  build:
-    name: Build
-    runs-on: ${{ fromJSON(vars.POOL || '["ubuntu-latest"]') }}
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Load version pins
-        run: bash .github/scripts/load-versions.sh
-
-      - name: Install build dependencies
-        run: |
-          sudo apt-get -o DPkg::Lock::Timeout=120 update
-          sudo apt-get -o DPkg::Lock::Timeout=120 install -y \
-            build-essential curl libpcre2-dev zlib1g-dev
-
-      - name: Restore build caches
-        uses: ./.github/actions/build-cache # zizmor: ignore[self-repository] -- actionlint rejects $/
-        with:
-          mode: debug
-          nginx-version: ${{ env.NGINX_VERSION }}
-
-      - name: Build server and dynamic module
-        run: |
-          bash ci/tools/ci-build.sh nginx "$NGINX_VERSION"
-          build=".build/nginx-${NGINX_VERSION}-debug/objs"
-          test -f "$build/ngx_http_skel_module.so"
-
-      # The .so must actually LOAD. A module that compiles but has an undefined
-      # symbol (a new source file missing from `config`) only fails at dlopen,
-      # which a pure compile job never reaches.
-      - name: Module loads and config parses
-        run: |
-          set -euo pipefail
-          build="$PWD/.build/nginx-${NGINX_VERSION}-debug"
-          tp="$RUNNER_TEMP/loadtest"
-          mkdir -p "$tp/logs"
-          cat > "$tp/nginx.conf" <<EOF
-          load_module $build/objs/ngx_http_skel_module.so;
-          events {}
-          http {
-              server {
-                  listen 18099;
-                  location /t { skel block; skel_status 404; empty_gif; }
-              }
-          }
-          EOF
-          "$build/objs/nginx" -t -p "$tp" -c "$tp/nginx.conf"
-
-      # `-t` alone only proves a single minimal directive parses. `-T` dumps the
-      # fully-merged config, which is what actually exercises directive
-      # inheritance across nested contexts -- the case a contributor's own
-      # multi-server/multi-location config will hit that a one-location smoke
-      # test never would.
-      - name: Module directives survive a merged multi-context dump (-T)
-        run: |
-          set -euo pipefail
-          build="$PWD/.build/nginx-${NGINX_VERSION}-debug"
-          tp="$RUNNER_TEMP/dumptest"
-          mkdir -p "$tp/logs"
-          cat > "$tp/nginx.conf" <<EOF
-          load_module $build/objs/ngx_http_skel_module.so;
-          events {}
-          http {
-              server {
-                  listen 18097;
-                  location /a { skel block; empty_gif; }
-                  location /b {
-                      location /b/inner { skel detect; empty_gif; }
-                  }
-              }
-              server {
-                  listen 18096;
-                  location /c { skel off; empty_gif; }
-              }
-          }
-          EOF
-          out="$("$build/objs/nginx" -T -p "$tp" -c "$tp/nginx.conf")"
-          echo "$out"
-          for want in "location /a" "location /b/inner" "location /c"; do
-            echo "$out" | grep -qF "$want" \
-              || { echo "FAIL: -T dump missing '$want'" >&2; exit 1; }
-          done
-          echo "OK: directives survived merged multi-context dump"
-
-      # An invalid enum value must be REJECTED at config time, not silently
-      # coerced into a default that fails open (a typo'd mode must not mean off).
-      - name: Invalid directive values are rejected
-        run: |
-          set -euo pipefail
-          build="$PWD/.build/nginx-${NGINX_VERSION}-debug"
-          tp="$RUNNER_TEMP/rejecttest"
-          mkdir -p "$tp/logs"
-          cat > "$tp/nginx.conf" <<EOF
-          load_module $build/objs/ngx_http_skel_module.so;
-          events {}
-          http {
-              server {
-                  listen 18098;
-                  location /t { skel bogus_mode; empty_gif; }
-              }
-          }
-          EOF
-          if "$build/objs/nginx" -t -p "$tp" -c "$tp/nginx.conf" 2>"$tp/out"; then
-            echo "FAIL: nginx -t accepted an invalid skel mode" >&2
-            cat "$tp/out" >&2
-            exit 1
-          fi
-          grep -q "invalid value" "$tp/out" \
-            || { echo "FAIL: wrong rejection message:" >&2; cat "$tp/out" >&2; exit 1; }
-          echo "OK: invalid mode rejected at config time"
-
-      # -Werror with the full warning set, against the real nginx CFLAGS. The
-      # module build above uses nginx's own (laxer) flags; this is the strict
-      # gate, kept separate so a core warning cannot fail our build and vice versa.
-      - name: Strict module compile
-        run: |
-          build=".build/nginx-${NGINX_VERSION}-debug"
-          cflags=$(awk '/^CFLAGS[[:space:]]*=/{sub(/^CFLAGS[[:space:]]*=[[:space:]]*/,""); print; exit}' "$build/objs/Makefile")
-          incs=$(awk '/^ALL_INCS[[:space:]]*=/{found=1} found{line=$0; sub(/^ALL_INCS[[:space:]]*=[[:space:]]*/,"",line); continued=(line ~ /\\$/); gsub(/\\$/, "", line); printf "%s ", line; if (!continued) exit}' "$build/objs/Makefile")
-          # cflags and incs are compiler flag lists and must word-split.
-          # shellcheck disable=SC2086
-          (
-            cd "$build"
-            for src in "$GITHUB_WORKSPACE"/src/*.c; do
-              echo "--- strict: $(basename "$src")"
-              cc -c -fPIC $cflags \
-                -Wall -Wextra -Wshadow -Wstrict-prototypes \
-                -Wstrict-aliasing -Wunreachable-code -Werror \
-                -Wno-unused-parameter \
-                -I "$GITHUB_WORKSPACE/src" \
-                $incs "$src" \
-                -o /tmp/"$(basename "$src" .c)".o
-            done
-          )
-
-      # The scan core's boundary cases, with no nginx process and no network.
-      # Placed in THIS job because the tree it needs is already built here --
-      # a separate job would rebuild it for ~2s of tests and take a sixth
-      # self-hosted slot the ci.yml lane map does not have spare.
-      #
-      # `module` mode is what this job's tree is NOT (it builds debug), so the
-      # mode is passed explicitly rather than left to the locator's default.
-      - name: Unit tests (scan core)
-        env:
-          NGINX_BUILD_MODE: debug
-        run: bash ci/tests/unit/run.sh
-
-      # The same suite as a 32-bit binary. run.sh has honoured CC="gcc -m32"
-      # since it was written, but nothing in CI ever passed it, so the
-      # capability was decoration: every green run measured amd64 only.
-      #
-      # What this catches that the native run structurally cannot: pointers are
-      # 4 bytes and size_t/long are 32-bit here, so a size_t<->int truncation, a
-      # pointer stuffed through an int, or arithmetic that only overflows at
-      # 2^32 becomes a failure instead of a wider type silently absorbing it.
-      # Those are live risks in scan/offset code, which is exactly what the unit
-      # suite covers.
-      #
-      # `clean` first is load-bearing, not hygiene: run.sh relinks *.o, and the
-      # native step above just left 64-bit objects in the same directory. Without
-      # it the link fails on mixed ELF classes, or worse, succeeds against stale
-      # objects and reports a pass that measured nothing.
-      #
-      # LIMIT: the build tree was configured for amd64, so NGX_PTR_SIZE and the
-      # NGX_MAX_*_VALUE macros keep their 64-bit values. The -Woverflow warnings
-      # from ngx_string.c are that mismatch, and code that depends on those
-      # macros is not tested here.
-      #
-      # gcc-multilib carries the 32-bit libc/headers; -m32 without it fails at
-      # `bits/libc-header-start.h` with a fatal include error, not a link error.
-      - name: Install 32-bit toolchain
-        run: |
-          sudo apt-get -o DPkg::Lock::Timeout=120 install -y gcc-multilib
-
-      - name: Unit tests (scan core, 32-bit)
-        env:
-          NGINX_BUILD_MODE: debug
-        run: |
-          bash ci/tests/unit/run.sh clean
-          CC="gcc -m32" bash ci/tests/unit/run.sh
-
-  test-nginx:
-    name: Test::Nginx
-    runs-on: ${{ fromJSON(vars.POOL || '["ubuntu-latest"]') }}
+  test:
+    name: Build and test (${{ inputs.server }})
+    runs-on: ${{ fromJSON(!github.event.pull_request.head.repo.fork && vars.POOL || '["ubuntu-latest"]') }}
     timeout-minutes: 20
     env:
-      # This job's OWN 64-wide port band. The build host runs six ephemeral slots and
-      # this workflow does not serialise against asan.yml, so two runtime suites
-      # can start at the same instant; a shared default port makes the later
-      # one's listener collide with the earlier one's server, and CI reports two
-      # unrelated-looking failures. ci/linter/lint-ci-ports.sh fails the build
-      # if a job starts the runtime driver without declaring a distinct band.
+      # Each job that binds ports has its own 64 ports, so that no two can meet
+      # where runners share a network.
       TEST_BASE_PORT: '19200'
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Load version pins
         run: bash .github/scripts/load-versions.sh
+
+      - name: Select the server
+        env:
+          SERVER: ${{ inputs.server }}
+        run: |
+          case "$SERVER" in
+            ANGIE_*) flavor=angie ;;
+            NGINX_*) flavor=nginx ;;
+            *) echo "::error::unknown server $SERVER"; exit 1 ;;
+          esac
+          version="${!SERVER:?not in .github/versions.env}"
+          {
+            echo "FLAVOR=$flavor"
+            echo "VERSION=$version"
+            echo "BUILD=$GITHUB_WORKSPACE/.build/$flavor-$version-debug"
+          } >> "$GITHUB_ENV"
 
       - name: Install dependencies
         run: |
           sudo apt-get -o DPkg::Lock::Timeout=120 update
           sudo apt-get -o DPkg::Lock::Timeout=120 install -y \
-            build-essential curl libpcre2-dev zlib1g-dev \
-            cpanminus libio-socket-ssl-perl
-          # Test::Nginx is not packaged on the runner; install it from CPAN.
-          # SUPPLY CHAIN: this pulls + runs unpinned CPAN code as root on a
-          # persistent self-hosted runner. The test SUITE (ci/vendor/nginx-tests)
-          # is vendored+pinned; the Test::Nginx::Socket FRAMEWORK is not cleanly
-          # vendorable, so it is installed fresh. Accepted residual risk (only
-          # trusted events reach self-hosted runners post fork-routing); revisit
-          # with a pinned/vendored framework if the threat model tightens.
-          sudo cpanm --notest --quiet Test::Nginx
+            build-essential curl libpcre2-dev zlib1g-dev cpanminus libio-socket-ssl-perl
+          bash ci/tools/install-test-nginx.sh
 
       - name: Restore build caches
         uses: ./.github/actions/build-cache # zizmor: ignore[self-repository] -- actionlint rejects $/
         with:
           mode: debug
-          nginx-version: ${{ env.NGINX_VERSION }}
+          flavor: ${{ env.FLAVOR }}
+          nginx-version: ${{ env.VERSION }}
 
-      - name: Build dynamic module
-        run: bash ci/tools/ci-build.sh nginx "$NGINX_VERSION"
+      - name: Build
+        run: bash ci/tools/ci-build.sh "$FLAVOR" "$VERSION"
 
-      # Runs BEFORE the first step that binds the band -- `prove` below, not just
-      # the runtime suite. Fails if the band reaches the kernel ephemeral range
-      # or is already occupied by a leftover server, either of which would
-      # otherwise surface inside a suite as a bind error or a timeout with no
-      # cause attached. Keep it above every binder; a verify step placed between
-      # two of them leaves the first one unguarded, which is what this repo
-      # shipped until 2026-08-02.
-      - name: Verify this job's port band is free
+      - name: Module loads, merges, refuses bad values, compiles strictly
+        run: ci/tools/check-module.sh "$BUILD"
+
+      # The unit tests need nginx's own source tree, so not on angie.
+      - name: Unit tests
+        if: env.FLAVOR == 'nginx'
+        env:
+          NGINX_VERSION: ${{ env.VERSION }}
+        run: bash ci/tests/unit/run.sh
+
+      # Catches size_t/int truncation that 64-bit types absorb. `clean` first:
+      # the objects of the step above have the wrong ELF class.
+      - name: Unit tests (32-bit)
+        if: inputs.full && env.FLAVOR == 'nginx'
+        env:
+          NGINX_VERSION: ${{ env.VERSION }}
+        run: |
+          sudo apt-get -o DPkg::Lock::Timeout=120 install -y gcc-multilib
+          bash ci/tests/unit/run.sh clean
+          CC="gcc -m32" bash ci/tests/unit/run.sh
+
+      # Keep this above the first step that binds a port.
+      - name: The ports are free
         run: bash ci/tools/max-port.sh "$TEST_BASE_PORT"
 
-      - name: Run ci/t/
+      - name: Test::Nginx
         env:
-          TEST_NGINX_BINARY: ${{ github.workspace }}/.build/nginx-${{ env.NGINX_VERSION }}-debug/objs/nginx
-          TEST_NGINX_LOAD_MODULES: ${{ github.workspace }}/.build/nginx-${{ env.NGINX_VERSION }}-debug/objs/ngx_http_skel_module.so
-          # Test::Nginx::Socket's client read timeout defaults to ~2s. That is far
-          # too tight on a shared self-hosted LXC: under normal build-host load a
-          # live request can take >2s to first byte, and a whole file then fails as
-          # a contiguous "client socket timed out" sweep with ZERO assertion
-          # failures. That is a harness artifact, not a real red -- do not "fix" it
-          # by editing tests. Export this locally too when reproducing.
-          TEST_NGINX_TIMEOUT: "20"
-          # Without this, Test::Nginx falls back to its hardcoded 1984. Six CI
-          # slots share one host, so two jobs on that default bind the same
-          # port: one dies with "Address already in use", or one suite talks to
-          # the other job's server and reports on the wrong binary. This job's
-          # band is unique and the suites within it run in sequence.
+          TEST_NGINX_LOAD_MODULES: ${{ env.BUILD }}/objs/ngx_http_skel_module.so
           TEST_NGINX_PORT: ${{ env.TEST_BASE_PORT }}
           TEST_NGINX_SERVROOT: ${{ github.workspace }}/ci/t/servroot
-        run: prove -v ci/t/
+          # The default of about 2s times out on a busy host.
+          TEST_NGINX_TIMEOUT: "20"
+        run: |
+          # Test::Nginx also wants the server on PATH, to ask for its version.
+          PATH="$BUILD/objs:$PATH" TEST_NGINX_BINARY="$BUILD/objs/$FLAVOR" prove -v ci/t/
 
-      # The cases Test::Nginx cannot express: concurrency, the chunk seam driven
-      # through the real body handler, and reload under load. Wrapped in the
-      # hang guard so an event-loop wedge leaves a backtrace instead of a bare
-      # "cancelled" -- these are exactly the cases that hang rather than fail.
+      # What Test::Nginx cannot express: concurrency, chunk seams, reload under
+      # load. Those hang when they fail, so the guard leaves a backtrace.
       - name: Runtime suite
         run: |
           bash ci/tools/ci-hang-guard.sh 300 "$RUNNER_TEMP/hang" -- \
             python3 ci/tools/test_runtime.py \
-              --nginx ".build/nginx-${NGINX_VERSION}-debug/objs/nginx" \
-              --module ".build/nginx-${NGINX_VERSION}-debug/objs/ngx_http_skel_module.so" \
+              --nginx "$BUILD/objs/$FLAVOR" \
+              --module "$BUILD/objs/ngx_http_skel_module.so" \
               --port "$TEST_BASE_PORT"
 
       - name: Upload hang evidence
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: runtime-hang-evidence
+          name: runtime-hang-evidence-${{ inputs.server }}
           path: ${{ runner.temp }}/hang
           if-no-files-found: ignore
-
-  # Guards the two rename-script traps that shipped silently in the past:
-  # (1) a fresh `rm -rf .git && git init` makes `git ls-files` succeed with
-  #     EMPTY output, which used to dead-end the find fallback and turn the
-  #     content rewrite into a no-op;
-  # (2) a bare s/skel/name/g corrupted the word "skeleton" into "nameeton".
-  # Replicates the documented user flow end-to-end: fresh init -> rename ->
-  # the renamed module actually builds.
-  rename-smoke:
-    name: Rename smoke
-    runs-on: ${{ fromJSON(vars.POOL || '["ubuntu-latest"]') }}
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Load version pins
-        run: bash .github/scripts/load-versions.sh
-
-      - name: Install build dependencies
-        run: |
-          sudo apt-get -o DPkg::Lock::Timeout=120 update
-          sudo apt-get -o DPkg::Lock::Timeout=120 install -y \
-            build-essential curl libpcre2-dev zlib1g-dev
-
-      - name: Restore build caches
-        uses: ./.github/actions/build-cache # zizmor: ignore[self-repository] -- actionlint rejects $/
-        with:
-          mode: debug
-          nginx-version: ${{ env.NGINX_VERSION }}
-      - name: Rename in a fresh-init copy and rebuild
-        run: |
-          set -euo pipefail
-          work="$RUNNER_TEMP/rename-smoke"
-          rm -rf "$work"
-          mkdir -p "$work"
-          cp -a "$GITHUB_WORKSPACE"/. "$work"
-          cd "$work"
-          # Documented flow: drop history, re-init. This is exactly the state
-          # where `git ls-files` prints nothing (trap 1).
-          rm -rf .git .build
-          git init -q
-          # Reuse the cached tarball so this job does not hit nginx.org.
-          mkdir -p .build
-          tarball="$GITHUB_WORKSPACE/.build/nginx-${NGINX_VERSION}.tar.gz"
-          if [ -f "$tarball" ]; then cp "$tarball" .build/; fi
-
-          bash ci/tools/rename-module.sh foo
-
-          # Trap 2: "skeleton" must survive the rewrite intact.
-          # Literal is split so this workflow file cannot match itself.
-          # -i: also catch an all-caps FOO''ETON corruption (literal split, like
-          # the pattern above, so this comment cannot trip its own grep).
-          if grep -RIni 'foo''eton' . --exclude-dir=.git --exclude-dir=.build; then
-            echo "FAIL: rename corrupted the word 'skeleton'" >&2
-            exit 1
-          fi
-          # Trap 1: no bare placeholder token may remain outside fuzz seeds.
-          if grep -RInE '\bskel\b|\bSKEL\b' src/ config ci/t/ ci/fuzz/*.c ci/tools/ci-build.sh; then
-            echo "FAIL: placeholder token survived the rewrite" >&2
-            exit 1
-          fi
-          test -f src/ngx_http_foo_module.c
-          test -f src/ngx_http_foo_scan.c
-          test -f src/ngx_http_foo_scan.h
-
-          bash ci/tools/ci-build.sh nginx "$NGINX_VERSION"
-          test -f ".build/nginx-${NGINX_VERSION}-debug/objs/ngx_http_foo_module.so"
-          echo "OK: renamed module builds from a fresh init"
-
-  asan:
-    name: ASan and UBSan
-    runs-on: ${{ fromJSON(vars.POOL || '["ubuntu-latest"]') }}
-    timeout-minutes: 30
-    env:
-      # This job's OWN band, disjoint from the runtime job's 19200 and
-      # ci-deep.yml's 19400. `prove` binds a port just as much as the runtime
-      # driver does, and nothing serialises this job against the runtime suite
-      # above -- both can start in the same instant on the same host. Without
-      # this the suite falls back to Test::Nginx's hardcoded 1984 and collides.
-      TEST_BASE_PORT: '19300'
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Load version pins
-        run: bash .github/scripts/load-versions.sh
-
-      - name: Install dependencies
-        run: |
-          sudo apt-get -o DPkg::Lock::Timeout=120 update
-          sudo apt-get -o DPkg::Lock::Timeout=120 install -y \
-            build-essential curl libpcre2-dev zlib1g-dev \
-            cpanminus libio-socket-ssl-perl
-          sudo cpanm --notest --quiet Test::Nginx
-
-      - name: Restore build caches
-        uses: ./.github/actions/build-cache # zizmor: ignore[self-repository] -- actionlint rejects $/
-        with:
-          mode: asan
-          nginx-version: ${{ env.NGINX_VERSION }}
-
-      # STATIC + sanitizer build, so the ASan/UBSan runtime is linked into the
-      # server binary itself. A dynamic .so loaded by a plain nginx gets no
-      # sanitizer runtime and this job would pass while checking nothing.
-      - name: Build with sanitizers
-        run: bash ci/tools/ci-build.sh nginx "$NGINX_VERSION" asan
-
-      # THE GATE THAT KEEPS THE CACHE HONEST.
-      #
-      # Every failure mode of a cached sanitizer build ends the same way: a
-      # green job that verified nothing. A stale cache key, a restore-keys
-      # ladder someone adds "to improve the hit rate", a tree path that loses
-      # its -asan suffix -- all of them hand this job non-instrumented objects,
-      # and NONE of them fail loudly. The tests still pass, because tests pass
-      # on an uninstrumented binary too. That is the whole danger.
-      #
-      # So assert the property directly instead of trusting the plumbing: the
-      # binary we are about to run tests against must contain the ASan runtime.
-      # If this ever fails, the cache is lying -- do not "fix" it by deleting
-      # this check.
-      - name: Assert the sanitizer runtime is actually linked in
-        run: |
-          set -euo pipefail
-          bin=".build/nginx-${NGINX_VERSION}-asan/objs/nginx"
-          test -f "$bin" || { echo "FAIL: $bin missing" >&2; exit 1; }
-          if ! nm -C "$bin" 2>/dev/null | grep -qE '__asan_init|__asan_report'; then
-            echo "FAIL: $bin has NO ASan runtime linked." >&2
-            echo "      The sanitizer job would pass while checking nothing." >&2
-            echo "      Suspect a poisoned/mismatched build-tree cache." >&2
-            exit 1
-          fi
-          if ! nm -C "$bin" 2>/dev/null | grep -qE '__ubsan|__ubsan_handle'; then
-            echo "FAIL: $bin has NO UBSan runtime linked." >&2
-            exit 1
-          fi
-          echo "OK: ASan + UBSan runtimes present in the binary under test"
-
-      # Above the FIRST binder (`prove` below) -- a verifier only guards the
-      # steps beneath it.
-      - name: Verify this job's port band is free
-        run: bash ci/tools/max-port.sh "$TEST_BASE_PORT"
-
-      - name: Run ci/t/ under ASan and UBSan
-        env:
-          TEST_NGINX_BINARY: ${{ github.workspace }}/.build/nginx-${{ env.NGINX_VERSION }}-asan/objs/nginx
-          TEST_NGINX_TIMEOUT: "30"
-          # Without this the suite falls back to the hardcoded 1984 and the
-          # declared band above would be decoration.
-          TEST_NGINX_PORT: ${{ env.TEST_BASE_PORT }}
-          TEST_NGINX_SERVROOT: ${{ github.workspace }}/ci/t/servroot
-          # detect_leaks=0: nginx intentionally leaves its cycle pool reachable at
-          # exit; leak checking is valgrind.yml's job, with suppressions. Here we
-          # want memory-error detection to abort the run immediately.
-          ASAN_OPTIONS: detect_leaks=0:halt_on_error=1:abort_on_error=1
-          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
-        run: prove -v ci/t/

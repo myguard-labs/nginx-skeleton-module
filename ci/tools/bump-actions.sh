@@ -119,14 +119,19 @@ for pin in "${PINS[@]}"; do
         newest_major=""
         top="$major"
         while read -r t; do
-            [[ "$t" =~ ^v?([0-9]+)(\.|$) ]] || continue
+            # Numbers only: the tag goes into a perl expression below, and `sort -V`
+            # puts a -rc after its release.
+            [[ "$t" =~ ^v?([0-9]+)(\.[0-9]+)*$ ]] || continue
             if [ "$((10#${BASH_REMATCH[1]}))" -gt "$((10#$top))" ]; then
                 top="${BASH_REMATCH[1]}"
                 newest_major="$t"
-            elif [ -z "$newest_in_major" ] && [ "${BASH_REMATCH[1]}" = "$major" ]; then
-                newest_in_major="$t"
+            elif [ "${BASH_REMATCH[1]}" = "$major" ]; then
+                # By number here too: a backport to v4.2 must not replace v4.3.
+                : "${newest_in_major:=$t}"
+                newest_in_major="$(printf '%s %s\n' "${newest_in_major#v}" "$newest_in_major" "${t#v}" "$t" |
+                    sort -V | tail -n 1 | cut -d' ' -f2)"
             fi
-        done < <(gh release list --repo "$repo" --limit 40 \
+        done < <(gh release list --repo "$repo" --limit 200 \
                     --exclude-pre-releases --json tagName -q '.[].tagName' 2>/dev/null || true)
 
         if [ -z "$newest_in_major" ]; then
@@ -139,13 +144,15 @@ for pin in "${PINS[@]}"; do
         # Resolve the tag to a COMMIT sha. A tag object's own sha is not the
         # commit; ^{} dereferences an annotated tag, which most actions use.
         # Getting this wrong pins a sha the runner cannot check out.
-        new_sha="$(gh api "repos/$repo/git/ref/tags/$newest_in_major" \
-                     -q '.object.sha' 2>/dev/null || true)"
-        obj_type="$(gh api "repos/$repo/git/ref/tags/$newest_in_major" \
-                     -q '.object.type' 2>/dev/null || true)"
-        if [ "$obj_type" = "tag" ]; then
-            new_sha="$(gh api "repos/$repo/git/tags/$new_sha" -q '.object.sha' 2>/dev/null || true)"
+        # Sha and type come from one answer, so a tag cannot pass for a commit.
+        object="$(gh api "repos/$repo/git/ref/tags/$newest_in_major" \
+                    -q '.object | .type + " " + .sha' 2>/dev/null || true)"
+        if [ "${object%% *}" = tag ]; then
+            object="$(gh api "repos/$repo/git/tags/${object#* }" \
+                        -q '.object | .type + " " + .sha' 2>/dev/null || true)"
         fi
+        new_sha=
+        [ "${object%% *}" != commit ] || new_sha="${object#* }"
         if ! printf '%s' "$new_sha" | grep -qE '^[0-9a-f]{40}$'; then
             NOTES+=("FAILED $repo: could not resolve $newest_in_major to a commit sha")
             FAILED=1

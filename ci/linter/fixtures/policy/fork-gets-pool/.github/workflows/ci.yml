@@ -1,0 +1,5 @@
+name: CI
+on: pull_request
+jobs:
+  build:
+    uses: ./.github/workflows/member.yml

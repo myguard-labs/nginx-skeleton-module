@@ -8,6 +8,7 @@
     ci/linter/workflow_policy.py docs        README <-> workflows drift
     ci/linter/workflow_policy.py cadence     one PR entry point per member
     ci/linter/workflow_policy.py secrets     typed per-member secrets, no inherit
+    ci/linter/workflow_policy.py inputs      numbers of a manual run go through fromJSON
 
 Each subcommand is wrapped by a ci/linter/lint-*.sh so run-all.sh picks it up by
 glob and a human can select it with LINT_ONLY. Exit: 0 clean, 1 findings,
@@ -60,49 +61,15 @@ class PolicyError(Exception):
     """Could not run the check (exit 2) -- never confused with "clean"."""
 
 
-# The one approved runner selector: the pool is a repo VARIABLE, with a
-# GitHub-hosted fallback baked into the expression.
-#
-#     runs-on: ${{ fromJSON(vars.POOL || '["ubuntu-latest"]') }}
-#
-# Set `POOL` on a repo and its jobs run on the self-hosted pool; leave it unset
-# and they fall back to `ubuntu-latest`. That is the access-granting mechanism:
-# per repo, from the GitHub UI, with no pool label anywhere in the tree.
-#
-# What replaced what, so this is not "simplified" back later: every selector
-# used to inline `["self-hosted","builder02","lxc"]` behind a
-# `github.event.pull_request.head.repo.fork` ternary, in 15 places. The fork arm
-# kept a fork PR's code off the persistent build host; the duplication meant a
-# mistyped label was a job that queued forever, which is why this check existed.
-#
-# Both concerns moved, deliberately (2026-08-13):
-#   - The pool label is now ONE value in the GitHub UI, so there is nothing left
-#     in the tree to spell wrong and 15 copies cannot disagree. The typo did not
-#     become impossible, though, only single-sited: `POOL` set to
-#     `["self-hosted","buidler02","lxc"]` is valid JSON and non-empty, so
-#     `fromJSON` parses it and the `||` fallback never fires. That job queues
-#     against a label nobody answers, exactly as before. Only a MALFORMED value
-#     fails loudly (fromJSON parse error) and only an UNSET one falls back to
-#     hosted. Nothing in this repo can check the variable's contents; that is
-#     the residual risk of moving it out of the tree.
-#   - Fork trust is now GitHub's `all_external_contributors` approval policy:
-#     every fork PR needs an explicit approval before any job runs. Verified
-#     set on this repo 2026-08-13.
-#
-# That second move is why `pull_request_target` stays forbidden below and why
-# that ban matters MORE than it used to. `pull_request_target` runs the base
-# repo's workflow, with full secrets, against the fork's code -- and it would
-# read `vars.POOL` like any other job, putting unreviewed fork code on the build
-# host. The approval policy does not gate it. The ban in check_runners() is the
-# only thing in this repo that does.
-APPROVED_SELECTOR = "${{ fromJSON(vars.POOL || '[\"ubuntu-latest\"]') }}"
+# The pool label lives in the POOL variable, with a hosted fallback where it is not
+# set. A pull request from a fork gets a hosted runner, as long as it leaves the
+# workflows alone: GitHub runs its copy of them. So the approval setting for fork
+# pull requests must be "all external contributors", and a reviewer reads the
+# workflow changes before approving. `pull_request_target` stays forbidden below.
+APPROVED_SELECTOR = "${{ fromJSON(!github.event.pull_request.head.repo.fork && vars.POOL || '[\"ubuntu-latest\"]') }}"
 
-# Adopters that own no self-hosted pool set this to None: there is then no
-# approved self-hosted selector, every job must be GitHub-hosted, and the
-# positive-control fixture pair does not apply (ci/linter/fixture-selector.py
-# exits 1, selftest.sh skips that case). Kept as an explicit switch because a
-# hosted-only repo must not have to edit the check itself to be correct --
-# reported by the nginx-cache-turbo-module adoption, 2026-08-10.
+# A repository without a pool sets this to False: then every job must be hosted, and
+# selftest.sh skips the control that needs an approved selector.
 SELF_HOSTED_ALLOWED = True
 
 HOSTED = re.compile(r"ubuntu-(?:latest|[0-9]+\.[0-9]+)")
@@ -123,9 +90,32 @@ BAND_VERIFIER = "ci/tools/max-port.sh"
 BINDERS = (
     re.escape(RUNTIME_DRIVER),
     r"(?<![\w./-])prove(?![\w./-])",
-    re.escape("ci/tools/coverage.sh"),
 )
-BINDER_RE = re.compile("|".join(BINDERS))
+BAND_WIDTH = 64  # as in ci/tools/max-port.sh
+
+
+def binding_scripts() -> dict[str, str]:
+    """The scripts of ci/tools that bind the band of their job, with their code.
+
+    Such a script starts the runtime driver or prove, or writes a server
+    configuration that listens on a variable port. Found by reading them: a list of
+    names here would miss the next one.
+    """
+    found = {}
+    binds = re.compile(
+        rf"(?m){re.escape(RUNTIME_DRIVER)}|^\s*(?:\w+=\S*\s+)*prove\s"
+        r"|\blisten\s[^;]*\$"
+    )
+    for path in sorted((ROOT / "ci" / "tools").glob("*.sh")):
+        lines = path.read_text(encoding="utf-8").splitlines()
+        code = "\n".join(line for line in lines if not line.lstrip().startswith("#"))
+        if binds.search(code):
+            found[f"ci/tools/{path.name}"] = code
+    return found
+
+
+SCRIPTS = binding_scripts()
+BINDER_RE = re.compile("|".join((*BINDERS, *map(re.escape, SCRIPTS))))
 # Ways a line NAMES a binder without being one. Reported by the
 # nginx-cache-turbo-module adoption 2026-08-10, where both produced a finding
 # that is false by inspection and left the gate red on arrival -- which is how a
@@ -206,6 +196,12 @@ def selector(node) -> str:
     if isinstance(node, dict):
         return "{" + ", ".join(f"{k}: {selector(v)}" for k, v in node.items()) + "}"
     return str(node)
+
+
+def called(uses: object) -> str | None:
+    """The workflow of this repository that a job calls, in either spelling."""
+    match = re.fullmatch(r"[.$]/\.github/workflows/([\w.-]+\.ya?ml)", str(uses))
+    return match[1] if match else None
 
 
 def report(name: str, errors: list[str], ok_msg: str) -> int:
@@ -290,7 +286,7 @@ def check_runners() -> int:
             # The pool label itself now lives in the `POOL` repo variable and is
             # no longer spellable here, so what this catches is a selector that
             # has drifted from the approved form -- an inlined label set, a
-            # resurrected fork ternary, a hand-edited fallback. Those fail at
+            # hand-edited fallback. Those fail at
             # dispatch as a job that never picks up a runner, on a weekly
             # schedule nobody is watching.
             errors.append(
@@ -322,7 +318,9 @@ def _body(node: dict) -> str:
     to yield ZERO jobs and a cheerful "no runtime-bearing jobs" -- and a port
     mentioned only in a comment no longer counts as a declaration.
     """
-    dumped = yaml.safe_dump(node, default_flow_style=False, sort_keys=False)
+    dumped = yaml.safe_dump(
+        node, default_flow_style=False, sort_keys=False, width=float("inf")
+    )
     # Shell comments inside a `run:` block survive the YAML round-trip, so prose
     # that merely NAMES the driver used to make a job runtime-bearing and demand
     # a band. Strip comments and non-binding invocations before the substring
@@ -335,10 +333,13 @@ def _body(node: dict) -> str:
     # job is wired. That direction fails OPEN, which is the worse one.
     kept = []
     for line in re.split(r"\\n|\n", dumped):
-        code = line.split("#", 1)[0]
-        if NON_BINDING_RE.search(code):
-            continue
-        kept.append(code)
+        # Only a # after a space starts a shell comment, so not the one in '# x'.
+        code = re.split(r"(?:^|\s)#", line, maxsplit=1)[0]
+        kept += [
+            part
+            for part in re.split(r"&&|\|\||;", code)
+            if not NON_BINDING_RE.search(part)
+        ]
     return "\n".join(kept)
 
 
@@ -397,15 +398,50 @@ def _order_finding(where: str, node: dict) -> str | None:
     )
 
 
+def _bands(node: dict, body: str) -> list[int]:
+    """The values of TEST_BASE_PORT in a job: a number, or one per matrix entry."""
+    found = re.search(
+        r"(?m)^\s*TEST_BASE_PORT:\s*[\"']?(?:(\d+)|\$\{\{\s*matrix\.(\w+)\s*\}\})", body
+    )
+    if not found:
+        return []
+    if found[1]:
+        return [int(found[1])]
+    matrix = (node.get("strategy") or {}).get("matrix")
+    if not isinstance(matrix, dict):
+        return []
+    extra = [
+        e.get(found[2]) if isinstance(e, dict) else None
+        for e in matrix.get("include") or []
+    ]
+    values = matrix.get(found[2])
+    if isinstance(values, list):
+        # An `include` entry with a value of its own is one more job.
+        values = values + [v for v in extra if v is not None and v not in values]
+    else:
+        values = extra
+    # An entry without a number is a job without a band.
+    if not isinstance(values, list) or not all(str(v).isdigit() for v in values):
+        return []
+    return [int(v) for v in values]
+
+
 def check_ports() -> int:
     errors: list[str] = []
-    bands: dict[str, str] = {}  # port value -> "file:job" that claimed it
+    bands: dict[int, str] = {}  # port value -> "file:job" that claimed it
+
+    for name, code in SCRIPTS.items():
+        if "TEST_BASE_PORT" not in code:
+            errors.append(
+                f"{name} binds a port and does not read TEST_BASE_PORT, so it "
+                "ignores the band of the job that calls it"
+            )
 
     for path in workflows():
         doc = load(path)
         for job, node in jobs(doc):
             body = _body(node)
-            declared = re.search(r"(?m)^\s*TEST_BASE_PORT:\s*[\"']?(\d+)", body)
+            declared = _bands(node, body)
             starts_runtime = RUNTIME_DRIVER in body
             binds_band = BINDER_RE.search(body) is not None
             where = f"{path.name}:{job}"
@@ -421,15 +457,14 @@ def check_ports() -> int:
             # exist to prevent: two jobs pinned to the same runner, disjoint
             # concurrency groups, nothing serialising them, both binding 18880.
             # Any BINDER (not just the runtime driver) owes this declaration --
-            # `prove` and coverage.sh are binders too (see BINDERS above), and a
+            # `prove` and some scripts are binders too (see BINDERS above), and a
             # job whose only binder is `prove` was exempt here while still being
             # treated as a binder by the ordering check. That gap is a live
             # negative-control failure downstream: deleting a prove-only job's
             # band left this check GREEN.
             if binds_band and not declared:
                 errors.append(
-                    f"{where} binds a port (via "
-                    f"{RUNTIME_DRIVER if starts_runtime else 'prove/coverage.sh'}) "
+                    f"{where} binds a port (via {BINDER_RE.search(body)[0]}) "
                     "without declaring TEST_BASE_PORT -- it would take the "
                     "default port and collide with any other runtime job on "
                     "the same runner"
@@ -439,13 +474,15 @@ def check_ports() -> int:
             if not declared:
                 continue
 
-            port = declared.group(1)
-            if port in bands:
-                errors.append(
-                    f"{where} and {bands[port]} both claim TEST_BASE_PORT "
-                    f"{port} -- bands must be disjoint across ALL workflows"
-                )
-            else:
+            # Two bands overlap long before their first ports are equal.
+            for port in declared:
+                for other, owner in bands.items():
+                    if abs(port - other) < BAND_WIDTH:
+                        errors.append(
+                            f"{where} claims TEST_BASE_PORT {port} and {owner} has "
+                            f"{other} -- bands of {BAND_WIDTH} ports must be "
+                            "disjoint across ALL workflows"
+                        )
                 bands[port] = where
 
             # The same requirement for a `prove` binder. Test::Nginx reads
@@ -463,8 +500,8 @@ def check_ports() -> int:
                 # TEST_NGINX_PORT naming some OTHER port is the same defect as
                 # not setting it at all.
                 wired = nginx_port is not None and (
-                    "TEST_BASE_PORT" in nginx_port.group(1)
-                    or nginx_port.group(1).strip() == port
+                    re.search(r"\bTEST_BASE_PORT\b", nginx_port.group(1)) is not None
+                    or [nginx_port.group(1).strip()] == [str(p) for p in declared]
                 )
                 # TEST_NGINX_RANDOMIZE is the one case where a runtime-bearing
                 # job legitimately does NOT bind its declared band. It is what
@@ -478,7 +515,12 @@ def check_ports() -> int:
                 # Reported by the nginx-cache-turbo-module adoption 2026-08-10;
                 # that repo's prove job randomizes and this one does not, so the
                 # gap was invisible here.
-                if re.search(r"(?m)^\s*TEST_NGINX_RANDOMIZE:", body):
+                # Test::Nginx is Perl, where an empty value and 0 are false.
+                randomize = re.search(r"(?m)^\s*TEST_NGINX_RANDOMIZE:(.*)$", body)
+                if randomize and randomize.group(1).strip().strip("'\"") not in (
+                    "",
+                    "0",
+                ):
                     wired = True
                 if not wired:
                     errors.append(
@@ -505,7 +547,7 @@ def check_ports() -> int:
     return report(
         "lint-ci-ports",
         errors,
-        f"{len(bands)} runtime job(s), all with distinct port bands"
+        f"{len(bands)} port band(s), none overlapping"
         if bands
         else "no runtime-bearing jobs",
     )
@@ -519,8 +561,8 @@ def check_docs() -> int:
     """Every workflow is documented, and every documented workflow exists.
 
     The drift this catches is silent in both directions and neither direction
-    fails anything else: a workflow added without a README row is a gate nobody
-    knows exists (so nobody notices when it is later removed), and a README row
+    fails anything else: a workflow added without a row in the text is a gate nobody
+    knows exists (so nobody notices when it is later removed), and a row
     for a deleted workflow is a badge that 404s and a claim of coverage the repo
     does not have. Structural facts only -- deliberately NOT exact job counts or
     durations, which are the brittle claims that get a drift check deleted.
@@ -531,27 +573,31 @@ def check_docs() -> int:
         print("lint-docs-drift: no README.md", file=sys.stderr)
         return 2
     text = readme.read_text(encoding="utf-8")
+    # The README is for users of the module; the CI text is in a file of its own.
+    ci_text = ROOT / ".github" / "CI.md"
+    if ci_text.is_file():
+        text += ci_text.read_text(encoding="utf-8")
 
     names = {p.name for p in workflows()}
     for name in sorted(names):
         if name not in text:
             errors.append(
                 f"{name} exists under .github/workflows/ but is not mentioned "
-                "in README.md -- an undocumented gate"
+                "in README.md or .github/CI.md -- an undocumented gate"
             )
-    # Only PATH-QUALIFIED references. A bare "ci.yml" in prose could mean any
-    # file; ".github/workflows/ci.yml" is unambiguously a claim that this repo
-    # has that workflow, which is the claim worth checking.
-    for ref in sorted(set(re.findall(r"\.github/workflows/([\w.-]+\.ya?ml)", text))):
-        if ref not in names:
-            errors.append(
-                f"README.md references .github/workflows/{ref}, which does not "
-                "exist -- a dead link or a stale badge"
-            )
+    # Only what is a claim that this repo has that workflow: a full path, or the
+    # first cell of a table row. A bare "ci.yml" in prose could mean any file.
+    refs = re.findall(r"\.github/workflows/([\w.-]+\.ya?ml)", text)
+    refs += re.findall(r"(?m)^\|\s*`([\w.-]+\.ya?ml)`\s*\|", text)
+    for ref in sorted(set(refs) - names):
+        errors.append(
+            f"the text names the workflow {ref}, which does not exist -- a dead "
+            "link, a stale badge or a table row that was left behind"
+        )
     return report(
         "lint-docs-drift",
         errors,
-        f"{len(names)} workflow(s), all documented in README.md",
+        f"{len(names)} workflow(s), all documented",
     )
 
 
@@ -560,41 +606,29 @@ def check_docs() -> int:
 
 
 def check_cadence() -> int:
-    """A `workflow_call` member carries no second entry point of its own.
+    """A `workflow_call` member has no trigger of its own.
 
-    `workflow_call` does not suppress a member's own triggers. A member reached
-    from ci.yml that ALSO carries `push:` runs twice per change: once on the PR,
-    once on the merge commit, against a tree identical to the PR head that
-    already passed. The two runs get different concurrency keys, so
-    `cancel-in-progress` does not collapse them, and BOTH are green -- the only
-    symptoms are the bill and a README that no longer describes what runs when.
-
-    Nothing else catches this. Every member here is correct today, but that
-    correctness is asserted only by a comment in each file ("No push/pull_request
-    trigger here on purpose"), and a comment does not survive the next workflow
-    copied in from a repo with a different topology. Downstream this cost five
-    stray post-merge runs across six of seven members before review caught it.
-
-    `schedule:` is explicitly allowed: codeql.yml and ci-deep.yml are reachable
-    both from ci.yml and on their own cadence, which is the intended shape and
-    not a duplicate run of the same tree.
+    `workflow_call` does not suppress the other triggers. With `push:` or
+    `pull_request:` a member runs twice for one change, with `schedule:` twice a
+    month, and after `workflow_dispatch:` a green run looks like one of CI Deep.
+    All those runs are green, and their concurrency keys differ, so nothing else
+    notices or cancels them.
     """
     errors: list[str] = []
     for path in workflows():
         trigger = events(load(path))
         if "workflow_call" not in trigger:
             continue
-        for dupe in sorted(trigger & {"push", "pull_request"}):
+        for extra in sorted(trigger - {"workflow_call"}):
             errors.append(
                 f"{path.name} is a workflow_call member and also carries "
-                f"`{dupe}:` -- it would run twice per change, on two "
-                "concurrency keys that cannot cancel each other. Reach it "
-                "from ci.yml only (schedule: is allowed)"
+                f"`{extra}:` -- it would run a second time on its own. Only "
+                "ci.yml and ci-deep.yml decide when a member runs"
             )
     return report(
         "lint-ci-cadence",
         errors,
-        "every workflow_call member has ci.yml as its only PR entry point",
+        "no workflow_call member has a trigger of its own",
     )
 
 
@@ -635,14 +669,15 @@ def check_secrets() -> int:
     for path in workflows():
         data = load(path)
         # Same `on:`-spelling quirk events() documents: PyYAML resolves the bare
-        # key to True. Only the mapping form can carry a secrets: block.
+        # key to True.
         node = data.get("on", data.get(True))
         # `workflow_call:` (null) and `workflow_call: {}` are the same workflow
         # to GitHub. Both must register as members, or a caller passing a secret
         # to a null-spelled member reads as "unknown member" and goes unchecked.
-        if not isinstance(node, dict) or "workflow_call" not in node:
+        # `on: workflow_call` and `on: [workflow_call]` are members too, without secrets.
+        if "workflow_call" not in events(data):
             continue
-        call = node["workflow_call"]
+        call = node["workflow_call"] if isinstance(node, dict) else None
         if call is not None and not isinstance(call, dict):
             raise PolicyError(f"{path.name}: workflow_call is not a mapping")
         secrets = (call or {}).get("secrets") or {}
@@ -682,7 +717,7 @@ def check_secrets() -> int:
             if not isinstance(uses, str):
                 continue
             passed = spec.get("secrets")
-            local = uses.startswith("./.github/workflows/")
+            member = called(uses)
             # `inherit` is judged BEFORE the local-member filter, because the
             # blast radius it hands over is worst for the calls this filter used
             # to drop: `owner/repo/.github/workflows/x.yml@ref` sends the
@@ -712,9 +747,8 @@ def check_secrets() -> int:
                     f"{path.name} job `{job}`: `secrets:` is neither a mapping "
                     f"nor `inherit` ({type(passed).__name__})"
                 )
-            if not local:
+            if member is None:
                 continue
-            member = uses.rsplit("/", 1)[-1]
             # The other direction: a member that REQUIRES a secret nobody wires.
             # GitHub refuses to start that call, which is the loud failure
             # `required: true` was chosen for -- but it fails on the first run
@@ -749,12 +783,57 @@ def check_secrets() -> int:
     )
 
 
+def check_inputs() -> int:
+    """A number from `workflow_dispatch` reaches a member through fromJSON().
+
+    GitHub hands the inputs of a manual run over as strings, `type: number`
+    included. A member that declares the input as a number then refuses to
+    start: the run shows no job and no log for that call.
+
+    One shape only, a single fromJSON() around the whole value, also where an
+    input is just a condition: an expression is not worth parsing here.
+    """
+    errors: list[str] = []
+    numbers: dict[str, set[str]] = {}
+
+    for path in workflows():
+        node = (data := load(path)).get("on", data.get(True))
+        call = node.get("workflow_call") if isinstance(node, dict) else None
+        inputs = call.get("inputs") if isinstance(call, dict) else None
+        numbers[path.name] = {
+            name
+            for name, spec in (inputs or {}).items()
+            if isinstance(spec, dict) and spec.get("type") == "number"
+        }
+
+    for path in workflows():
+        data = load(path)
+        if "workflow_dispatch" not in events(data):
+            continue
+        for job, spec in jobs(data):
+            member = called(spec.get("uses"))
+            passed = spec.get("with") or {}
+            for name in sorted(numbers.get(member or "", set()) & set(passed)):
+                value = str(passed[name])
+                wrapped = re.fullmatch(r"\$\{\{\s*fromJSON\([^()]*\)\s*\}\}", value)
+                if re.search(r"\binputs\b", value) and not wrapped:
+                    errors.append(
+                        f"{path.name} job `{job}` passes `{name}` as text -- "
+                        "wrap the whole expression in fromJSON()"
+                    )
+
+    return report(
+        "lint-ci-inputs", errors, "every number of a manual run goes through fromJSON"
+    )
+
+
 COMMANDS = {
     "runners": check_runners,
     "ports": check_ports,
     "docs": check_docs,
     "cadence": check_cadence,
     "secrets": check_secrets,
+    "inputs": check_inputs,
 }
 
 

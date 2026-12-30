@@ -21,9 +21,9 @@ USAGE
     Called by ci/linter/selftest.sh before the -ok fixture is checked.
 
 EXIT
-    0 selector printed/written, 1 SELF_HOSTED_ALLOWED is False (a hosted-only
+    0 selector printed/written, 3 SELF_HOSTED_ALLOWED is False (a hosted-only
     repo has no approved self-hosted selector, so the fixture pair does not
-    apply).
+    apply), anything else an error.
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ def approved_selector() -> str | None:
         "workflow_policy", HERE / "workflow_policy.py"
     )
     if spec is None or spec.loader is None:
-        return None
+        raise ImportError("cannot load workflow_policy.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     if not getattr(mod, "SELF_HOSTED_ALLOWED", False):
@@ -54,9 +54,9 @@ def main(argv: list[str]) -> int:
     sel = approved_selector()
     if sel is None:
         # Hosted-only repo: no approved self-hosted selector exists, so there is
-        # nothing for the positive control to assert. Silent exit 1 lets the
-        # caller skip the rewrite without failing the selftest.
-        return 1
+        # nothing for the positive control to assert. Exit 3 lets the caller
+        # skip it, and tells it from a crash, which exits 1.
+        return 3
 
     if len(argv) >= 2 and argv[0] == "--write":
         path = pathlib.Path(argv[1])

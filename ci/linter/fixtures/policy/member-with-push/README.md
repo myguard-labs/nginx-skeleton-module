@@ -12,8 +12,6 @@ a README that has quietly stopped describing what runs when. Downstream this
 shape reached six of seven members before review caught it.
 
 `cadence` must go red here. Its pair, `member-with-push-ok`, is the same file
-with `schedule:` instead -- without that twin, this red would be equally
-consistent with "any member carrying a second trigger is flagged", which is not
-the rule.
+without the second trigger.
 
 Workflow: `.github/workflows/build-test.yml`.
