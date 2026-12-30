@@ -5,9 +5,8 @@
 # ci/linter/fetch-actionlint.sh DEST-DIR -- download the pinned actionlint and
 # leave the binary at DEST-DIR/actionlint.
 #
-# The one place the version and digest live. install-linters.sh and the
-# "Lint workflows" step in build-test.yml both call this, so the binary a
-# developer lints with is the binary CI lints with.
+# The one place the version and digest live. install-linters.sh calls this, for a
+# developer and for lint.yml, so both lint with the same binary.
 #
 # The digest is a literal in this repo and is COMPARED. Checking the tarball
 # against the checksums file from the same release proves only that the download

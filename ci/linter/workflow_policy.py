@@ -322,7 +322,9 @@ def _body(node: dict) -> str:
     to yield ZERO jobs and a cheerful "no runtime-bearing jobs" -- and a port
     mentioned only in a comment no longer counts as a declaration.
     """
-    dumped = yaml.safe_dump(node, default_flow_style=False, sort_keys=False)
+    dumped = yaml.safe_dump(
+        node, default_flow_style=False, sort_keys=False, width=float("inf")
+    )
     # Shell comments inside a `run:` block survive the YAML round-trip, so prose
     # that merely NAMES the driver used to make a job runtime-bearing and demand
     # a band. Strip comments and non-binding invocations before the substring
@@ -519,8 +521,8 @@ def check_docs() -> int:
     """Every workflow is documented, and every documented workflow exists.
 
     The drift this catches is silent in both directions and neither direction
-    fails anything else: a workflow added without a README row is a gate nobody
-    knows exists (so nobody notices when it is later removed), and a README row
+    fails anything else: a workflow added without a row in the text is a gate nobody
+    knows exists (so nobody notices when it is later removed), and a row
     for a deleted workflow is a badge that 404s and a claim of coverage the repo
     does not have. Structural facts only -- deliberately NOT exact job counts or
     durations, which are the brittle claims that get a drift check deleted.
@@ -531,13 +533,17 @@ def check_docs() -> int:
         print("lint-docs-drift: no README.md", file=sys.stderr)
         return 2
     text = readme.read_text(encoding="utf-8")
+    # The README is for users of the module; the CI text is in a file of its own.
+    ci_text = ROOT / ".github" / "CI.md"
+    if ci_text.is_file():
+        text += ci_text.read_text(encoding="utf-8")
 
     names = {p.name for p in workflows()}
     for name in sorted(names):
         if name not in text:
             errors.append(
                 f"{name} exists under .github/workflows/ but is not mentioned "
-                "in README.md -- an undocumented gate"
+                "in README.md or .github/CI.md -- an undocumented gate"
             )
     # Only PATH-QUALIFIED references. A bare "ci.yml" in prose could mean any
     # file; ".github/workflows/ci.yml" is unambiguously a claim that this repo
@@ -545,13 +551,13 @@ def check_docs() -> int:
     for ref in sorted(set(re.findall(r"\.github/workflows/([\w.-]+\.ya?ml)", text))):
         if ref not in names:
             errors.append(
-                f"README.md references .github/workflows/{ref}, which does not "
+                f"the text references .github/workflows/{ref}, which does not "
                 "exist -- a dead link or a stale badge"
             )
     return report(
         "lint-docs-drift",
         errors,
-        f"{len(names)} workflow(s), all documented in README.md",
+        f"{len(names)} workflow(s), all documented",
     )
 
 

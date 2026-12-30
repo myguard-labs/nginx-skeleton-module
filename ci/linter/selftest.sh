@@ -229,8 +229,9 @@ policy_ 1 schedule-only-runner-labels runners
 # leaves the tree dirty on every run, and a test which mutates the repo it is
 # testing is a worse problem than the stale fixture it fixes.
 ok_src="ci/linter/fixtures/policy/schedule-only-runner-labels-ok"
-if approved="$(python3 ci/linter/fixture-selector.py 2>/dev/null)" \
-   && [ -n "$approved" ] && [ -d "$ok_src" ]; then
+selector_rc=0
+python3 ci/linter/fixture-selector.py >/dev/null || selector_rc=$?
+if [ "$selector_rc" -eq 0 ] && [ -d "$ok_src" ]; then
     ok_tmp="$(mktemp -d "${TMPDIR:-/tmp}/lint-okfix.XXXXXX")"
     cp -r "$ok_src/." "$ok_tmp/"
     python3 ci/linter/fixture-selector.py --write \
@@ -239,6 +240,9 @@ if approved="$(python3 ci/linter/fixture-selector.py 2>/dev/null)" \
         env "WORKFLOW_POLICY_ROOT=$ok_tmp" \
         python3 ci/linter/workflow_policy.py runners
     rm -rf "$ok_tmp"
+elif [ "$selector_rc" -ne 3 ]; then
+    echo "FAIL policy runners: no positive control: selector exit $selector_rc, or $ok_src is gone" >&2
+    rc=1
 else
     # Hosted-only repo: SELF_HOSTED_ALLOWED is off, so there is no approved
     # self-hosted selector for a positive control to assert. Say so rather
@@ -362,7 +366,10 @@ promptroot="$(mktemp -d "${TMPDIR:-/tmp}/lint-prompt.XXXXXX")"
 # EXIT trap rather than adding to it, so the badroot trap further down would
 # otherwise silently drop this one.
 badroot=""
-trap 'rm -rf "$promptroot" ${badroot:+"$badroot"}' EXIT INT TERM
+trap 'rm -rf "$promptroot" ${badroot:+"$badroot"}' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+if [ -f ci/linter/lint-prompt-steps.py ]; then # only the skeleton has a PROMPT.md
 mkdir -p "$promptroot/ci"
 printf '## 1 — First\n## 2 — Second\n## 3 — Third\n' > "$promptroot/ci/PROMPT.md"
 
@@ -417,6 +424,7 @@ printf '### 1 : First\n### 2 : Second\n' > "$promptroot/ci/PROMPT.md"
 case_ 2 "prompt-steps: no recognisable step headings is exit 2, not clean" \
     env PROMPT_STEPS_ROOT="$promptroot" \
     python3 ci/linter/lint-prompt-steps.py
+fi
 
 # Unparsable YAML is "could not run" (2), never "clean" -- GitHub may still
 # read a file this parser rejects, so a verdict over the rest of the tree would

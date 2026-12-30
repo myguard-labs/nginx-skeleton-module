@@ -3,6 +3,7 @@ ci/t/servroot/
 ci/fuzz/fuzz_scan
 ci/fuzz/fuzz_body
 ci/fuzz/corpus-min/
+ci/fuzz/work/
 ci/fuzz/crash-*
 *.o
 *.so

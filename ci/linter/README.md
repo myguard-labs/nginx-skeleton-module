@@ -14,7 +14,7 @@ finding shellcheck could have named in two seconds. Every script is standalone;
 | `lint-python.sh` | `*.py` | `ruff check` + `ruff format --check` |
 | `lint-perl.sh` | `ci/t/*.t`, `*.pl`, `*.pm` | `perl -c` + perlcritic severity ≥4 |
 | `lint-yaml.sh` | `*.yml`, `*.yaml` | yamllint (errors block, warnings visible), actionlint + zizmor (`--persona=pedantic`) on `.github/workflows/` |
-| `lint-ci-runners.sh` | `.github/workflows/` | fork PRs never select the self-hosted pool; `pull_request_target` forbidden; every `runs-on` names labels that exist, including on workflows no pull request can reach |
+| `lint-ci-runners.sh` | `.github/workflows/` | `runs-on` is a hosted runner or the `POOL` variable; `pull_request_target` forbidden (a fork PR reaches the pool only after approval, a repository setting); every `runs-on` names labels that exist, including on workflows no pull request can reach |
 | `lint-ci-ports.sh` | `.github/workflows/` | every port-binding job declares a distinct `TEST_BASE_PORT` band, binds it, and verifies it above the FIRST binding step |
 | `lint-ci-cadence.sh` | `.github/workflows/` | a `workflow_call` member carries no `push:`/`pull_request:` of its own, so it runs once per change rather than twice on two uncancellable concurrency keys (`schedule:` allowed) |
 | `lint-ci-secrets.sh` | `.github/workflows/` | a `workflow_call` member declares the secrets it needs with `required: true`; callers wire them by name and never use `secrets: inherit` |
@@ -24,7 +24,7 @@ finding shellcheck could have named in two seconds. Every script is standalone;
 | `lint-spelling.sh` | all tracked files | codespell over prose, comments and log strings; vendored trees excluded via `lib.sh` |
 | `run-all.sh` | all of the above | runs every check, reports once |
 | `install-linters.sh` | — | apt-get → pipx → cpan → upstream binary |
-| `fetch-actionlint.sh` | — | the pinned actionlint, digest checked; shared with `build-test.yml` |
+| `fetch-actionlint.sh` | — | the pinned actionlint, digest checked |
 | `lib.sh` | — | sourced helpers (file selection, missing-tool failure) |
 | `workflow_policy.py` | — | the repo-policy checks the `ci-*`/`docs-drift` wrappers call (`runners`, `ports`, `docs`, `cadence`, `secrets`) |
 | `lint-prompt-steps.py` | — | the citation/sequence check `lint-prompt-steps.sh` calls; `PROMPT_STEPS_ROOT` points it at a generated tree for the selftest |
@@ -372,7 +372,7 @@ A derived module's list will legitimately differ from this one.
 taking no self-hosted slot.
 
 The `c` checker is left out there because `security-scanners.yml` already runs
-flawfinder/clang-tidy/semgrep over `src/` at the same thresholds. That is also
+cppcheck/flawfinder/clang-tidy/semgrep over `src/` at the same thresholds. That is also
 why `lint-c.sh` must be edited in the same commit as that workflow.
 
 ## Extending

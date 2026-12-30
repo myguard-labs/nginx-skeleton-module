@@ -62,9 +62,15 @@ esac
 # caller redirects this to a file rather than capturing it: a command
 # substitution would strip the NUL bytes that keep the paths apart.
 targets() {
+    local optional=() d
+    for d in .github/scripts .github/actions; do
+        # A link to nothing or a plain file is not "absent": find reports it.
+        [ ! -e "$d" ] && [ ! -L "$d" ] || optional+=("$d/")
+    done
     find .github/workflows -maxdepth 1 \( -name '*.yml' -o -name '*.yaml' \) -print0 &&
-    find .github/scripts   -maxdepth 1 -name '*.sh' -print0 &&
-    find .github/actions    \( -name 'action.yml' -o -name 'action.yaml' \) -print0
+    { [ "${#optional[@]}" -eq 0 ] ||
+        find "${optional[@]}" \( -path '.github/scripts/*.sh' -o \
+            -path '.github/actions/*' \( -name action.yml -o -name action.yaml \) \) -print0; }
 }
 
 # The digest of a file with its own stamp line stripped -- see THE
