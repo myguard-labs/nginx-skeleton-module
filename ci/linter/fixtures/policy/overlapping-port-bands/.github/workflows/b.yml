@@ -1,0 +1,15 @@
+name: b
+on:
+  workflow_call: {}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      TEST_BASE_PORT: ${{ matrix.port }}
+    strategy:
+      matrix:
+        include:
+          - port: '19232'
+          - port: '19400'
+    steps:
+      - run: bash ci/tools/storm.sh

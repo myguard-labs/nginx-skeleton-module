@@ -1,4 +1,4 @@
-# sync-sha: 44b6636f67619f7114c26d54f744d15ac25ff8d8cd092baec7a7615871a9142e
+# sync-sha: ab523e434d6e35a68372387eba2928111523f8e7e395cbbeade3d1a81512d370
 name: CodeQL
 
 # The module's own sources only. For C, CodeQL analyses whatever the traced build
@@ -58,3 +58,12 @@ jobs:
         uses: github/codeql-action/analyze@ff2f1c621b7f889edc0d3c761ac2e6a3f8cdb0dd # v4.37.7
         with:
           category: /language:c-cpp
+          output: sarif-results
+
+      # An empty database gives no findings, which looks the same as clean code.
+      - name: The database holds the module's sources
+        run: ci/tools/check-codeql-db.sh "$RUNNER_TEMP/codeql_databases/cpp"
+
+      # An upload with findings leaves the job green.
+      - name: No findings
+        run: ci/tools/sarif-gate.py sarif-results

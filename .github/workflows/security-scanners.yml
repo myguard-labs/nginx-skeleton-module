@@ -1,4 +1,4 @@
-# sync-sha: 52cff6c877555695ca1c239e21267e4f0871a8fbe40c215b51c454538a0953f8
+# sync-sha: aff37642d9afc5c18d94ebc2108daa9a3a879ec04708ef5c78e130d54d2b1fbf
 name: Security scanners
 
 # Static analysis of src/. Every tool blocks:
@@ -21,7 +21,7 @@ permissions:
 jobs:
   scanners:
     name: Security scanners
-    runs-on: ${{ fromJSON(vars.POOL || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(!github.event.pull_request.head.repo.fork && vars.POOL || '["ubuntu-latest"]') }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -16,10 +16,10 @@ a `workflow_call` file that both of them use, so no job exists twice.
 | `security-scanners.yml` | cppcheck, flawfinder (4 and up), clang-tidy (`.clang-tidy`), `gcc -fanalyzer`, semgrep (WARNING and up); all block | the same, with newer rules |
 | `asan.yml` | source changes: the test suite under ASan and UBSan | and a 600s request storm |
 | `fuzzing.yml` | source changes: replay past crashes and the corpus, seconds | and 4 hours per target |
-| `valgrind.yml` | | 600s request storms under Memcheck and Helgrind |
-| `codeql.yml` | | CodeQL, the module's own sources only |
+| `valgrind.yml` | | the Test::Nginx suite and a 600s request storm, under Memcheck and under Helgrind |
+| `codeql.yml` | | CodeQL, the module's own sources only; a finding is red |
 | in `ci-deep.yml` | | coverage report (never a gate), rename smoke |
-| `bump.yml` | | weekly instead: opens a pull request with newer pins |
+| `bump.yml` | | weekly instead: opens a pull request with newer pins, in a commit that GitHub signed |
 
 `ci/tools/ci-changes.sh` decides what a change touches; a path it does not know runs
 everything. Require only the check `gate` in branch protection: it is red when a

@@ -28,7 +28,7 @@ rm -rf .git && git init
 
 ci/tools/rename-module.sh foo      # skel -> foo everywhere, then delete the script
 
-bash ci/tools/ci-build.sh nginx 1.31.3
+bash ci/tools/ci-build.sh nginx          # the version in .github/versions.env
 TEST_NGINX_TIMEOUT=20 prove -v ci/t/
 ```
 
@@ -63,6 +63,7 @@ ci/                        everything that only exists to test/build the module
     sync-stamp.sh          content-hash the .github/ files an adopter copies
     versions-env.sh        validate-then-source .github/versions.env
     bump-versions.sh       refresh every upstream pin; what bump.yml runs
+    open-bump-pr.sh        signed commit and pull request with what it changed
     bump-actions.sh        move `uses:` sha pins to the tag's newest release
     bump-actions.hold      actions the bumper must leave alone, with the reason
     bump-tools.sh          move the pinned PyPI linter versions, in every file
@@ -179,7 +180,7 @@ change into it.
 myguard owns is named anywhere in these workflows: every `runs-on` reads the
 `POOL` repo variable, falling back to `ubuntu-latest` when it is unset. An
 adopter that owns no self-hosted pool therefore needs no workflow edit at all —
-leave `POOL` unset and every job runs GitHub-hosted. An adopter that does owns
+leave `POOL` unset and every job runs GitHub-hosted. An adopter that owns
 one sets `POOL` to its own label set in the repo's Actions variables, and turns
 `SELF_HOSTED_ALLOWED` on in `workflow_policy.py` so the runner check accepts the
 self-hosted selector.

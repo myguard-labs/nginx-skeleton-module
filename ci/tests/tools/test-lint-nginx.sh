@@ -4,7 +4,8 @@
 #
 # lint-nginx.sh and the include order: <ngx_config.h> may come first through the
 # module's own headers, but a chain that starts with another nginx header, or
-# ends at a missing one, is a finding.
+# ends at a missing one, is a finding. So is a response header whose `next` stays
+# unset.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -34,10 +35,18 @@ refused() {
         echo "FAIL: $1 was accepted" >&2
         exit 1
     fi
-    grep -q 'ngx_config.h must be the first' out || { echo "FAIL: $1: wrong finding" >&2; cat out >&2; exit 1; }
+    grep -q "${3:-ngx_config.h must be the first}" out || { echo "FAIL: $1: wrong finding" >&2; cat out >&2; exit 1; }
 }
 refused "a wrong first include" '#include <ngx_core.h>\n#include <ngx_config.h>\n'
 refused "a wrong first include in the own header" '#include "ngx_bad.h"\n#include <ngx_config.h>\n'
 refused "a comment that names ngx_config.h" '#include <ngx_core.h> /* not "ngx_config.h" */\n'
 refused "a missing own header" '#include "ngx_gone.h"\n#include <ngx_http.h>\n'
+
+inc='#include <ngx_config.h>\n'
+push='    h = ngx_list_push(&r->headers_out.headers);\n    h->hash = 1;\n'
+refused "a header without next" "$inc$push" 'header-next: set h->next'
+refused "a trailer without next, before one with it" \
+    "$inc    t = ngx_list_push(&r->headers_out.trailers);\n$push    h->next = NULL;\n" 'header-next: set t->next'
+printf '%b' "$inc$push    h->next = NULL;\n    e = ngx_list_push(\&list);\n" >src/ngx_x.c
+ci/linter/lint-nginx.sh src/ngx_x.c >out 2>&1 || { echo "FAIL: a correct header was refused" >&2; cat out >&2; exit 1; }
 echo "lint-nginx: ok"

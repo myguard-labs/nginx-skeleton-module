@@ -34,4 +34,4 @@ lint_files_into FILES '^(\.github/workflows/.*\.ya?ml|README\.md|\.github/CI\.md
 need python3 "apt-get install python3"
 # Whole-tree by nature: the check compares two SETS, so a narrowed file list
 # would let a workflow deletion pass whenever README.md was the only file staged.
-exec python3 "$(git rev-parse --show-toplevel)/ci/linter/workflow_policy.py" docs
+lint_workflow_policy docs

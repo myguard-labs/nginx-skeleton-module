@@ -1,0 +1,8 @@
+name: Member
+on:
+  workflow_call: {}
+jobs:
+  check:
+    runs-on: ${{ fromJSON(vars.POOL || '["ubuntu-latest"]') }}
+    steps:
+      - run: make

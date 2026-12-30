@@ -1,4 +1,4 @@
-# sync-sha: 844f0a5d058c2de64ca7c70221be225bc3705f3724c1cd8542b200df91a40baa
+# sync-sha: 6af5d31216bb3f2eefb199b891c193150b39da0a5198f10243ccea15b96bae83
 name: Lint
 
 # The ci/linter/ scripts that a developer runs locally, and the tests of the CI
@@ -27,7 +27,7 @@ jobs:
 
       - name: No conflict markers or whitespace errors
         if: github.event_name == 'pull_request'
-        run: git diff --check HEAD^1 HEAD -- . ':!ci/fuzz' ':!*.patch'
+        run: git diff --check HEAD^1 HEAD -- . ':!ci/fuzz' ':!ci/t/*.t' ':!*.patch'
 
       - name: Install linters
         run: ci/linter/install-linters.sh

@@ -9,25 +9,25 @@ finding shellcheck could have named in two seconds. Every script is standalone;
 | Script | Covers | Gate |
 |---|---|---|
 | `lint-c.sh` | `src/*.[ch]` | flawfinder ≥4, cppcheck (warning/performance/portability), semgrep ≥WARNING (`p/c`, `p/security-audit`) |
-| `lint-nginx.sh` | `src/*.[ch]` | nginx conventions: libc alloc/str/num/io instead of `ngx_*`, hard tabs, >80 columns, trailing whitespace, `ngx_config.h` include order |
+| `lint-nginx.sh` | `src/*.[ch]` | nginx conventions: libc alloc/str/num/io instead of `ngx_*`, hard tabs, >80 columns, trailing whitespace, `ngx_config.h` include order, a pushed response header without `next = NULL` |
 | `lint-sh.sh` | `*.sh`, `*.bash`, `.githooks/*` | shellcheck `-S warning` |
 | `lint-python.sh` | `*.py` | `ruff check` + `ruff format --check` |
 | `lint-perl.sh` | `ci/t/*.t`, `*.pl`, `*.pm` | `perl -c` + perlcritic severity ≥4 |
 | `lint-yaml.sh` | `*.yml`, `*.yaml` | yamllint (errors block, warnings visible), actionlint + zizmor (`--persona=pedantic`) on `.github/workflows/` |
-| `lint-ci-runners.sh` | `.github/workflows/` | `runs-on` is a hosted runner or the `POOL` variable; `pull_request_target` forbidden (a fork PR reaches the pool only after approval, a repository setting); every `runs-on` names labels that exist, including on workflows no pull request can reach |
-| `lint-ci-ports.sh` | `.github/workflows/` | every port-binding job declares a distinct `TEST_BASE_PORT` band, binds it, and verifies it above the FIRST binding step |
-| `lint-ci-cadence.sh` | `.github/workflows/` | a `workflow_call` member carries no `push:`/`pull_request:` of its own, so it runs once per change rather than twice on two uncancellable concurrency keys (`schedule:` allowed) |
+| `lint-ci-runners.sh` | `.github/workflows/` | `runs-on` is a hosted runner or the `POOL` variable; `pull_request_target` forbidden (what keeps a fork that edits a workflow off the pool is the approval setting for all external contributors); every `runs-on` names labels that exist, including on workflows no pull request can reach |
+| `lint-ci-ports.sh` | `.github/workflows/`, `ci/tools/*.sh` | every job that binds a port, also through a script, declares a `TEST_BASE_PORT` band of 64 ports that overlaps no other, binds it, and verifies it above the FIRST binding step |
+| `lint-ci-cadence.sh` | `.github/workflows/` | a `workflow_call` member has no trigger of its own (`push:`, `schedule:`, ...), so it does not run a second time on a concurrency key that cancels nothing |
 | `lint-ci-secrets.sh` | `.github/workflows/` | a `workflow_call` member declares the secrets it needs with `required: true`; callers wire them by name and never use `secrets: inherit` |
 | `lint-ci-inputs.sh` | `.github/workflows/` | a number typed into a manual run goes through `fromJSON()` before it reaches a called workflow, or that workflow never starts |
 | `lint-sync-stamp.sh` | `.github/workflows/`, `.github/scripts/`, `.github/actions/` | every skeleton-shared file carries a current `# sync-sha:` stamp, so an adopter can diff two repos' `--list` output and see exactly what drifted |
-| `lint-docs-drift.sh` | `.github/workflows/`, `README.md` | every workflow documented, every documented workflow exists |
+| `lint-docs-drift.sh` | `.github/workflows/`, `README.md`, `.github/CI.md` | every workflow documented; every workflow that a path or a table row names exists |
 | `lint-prompt-steps.sh` | `ci/PROMPT.md`, `README.md`, `ci/feedback/`, `ci/tools/`, `ci/linter/` | every `step N` citation names a step `ci/PROMPT.md` defines, and the step sequence has no gap or duplicate |
 | `lint-spelling.sh` | all tracked files | codespell over prose, comments and log strings; vendored trees excluded via `lib.sh` |
 | `run-all.sh` | all of the above | runs every check, reports once |
 | `install-linters.sh` | — | apt-get → pipx → cpan → upstream binary |
 | `fetch-actionlint.sh` | — | the pinned actionlint, digest checked |
-| `lib.sh` | — | sourced helpers (file selection, missing-tool failure) |
-| `workflow_policy.py` | — | the repo-policy checks the `ci-*`/`docs-drift` wrappers call (`runners`, `ports`, `docs`, `cadence`, `secrets`) |
+| `lib.sh` | — | sourced helpers (file selection, missing-tool failure, policy checks on the index in `--staged` mode) |
+| `workflow_policy.py` | — | the repo-policy checks the `ci-*`/`docs-drift` wrappers call (`runners`, `ports`, `docs`, `cadence`, `secrets`, `inputs`) |
 | `lint-prompt-steps.py` | — | the citation/sequence check `lint-prompt-steps.sh` calls; `PROMPT_STEPS_ROOT` points it at a generated tree for the selftest |
 | `selftest.sh` | — | negative controls for the gate itself; run before the linters in `lint.yml`. Includes the set-equality control: every checker is named in `lint.yml`'s `LINT_ONLY` |
 | `fixtures/policy/` | — | trees the policy checks must go RED on — the known bypasses, the runner-label and step-ordering cases, and the four ways a `secrets:` declaration goes wrong; `clean/` and the `-ok` trees must stay GREEN |
@@ -268,7 +268,7 @@ rm .github/workflows/_probe.yml
 
 # Runner LABELS, on a workflow no pull request can reach. Nothing else reads
 # these: actionlint validates labels for a literal `runs-on` only, and every
-# self-hosted selector here is a fromJSON(...) ternary it stays silent on.
+# self-hosted selector here is a fromJSON(...) expression it stays silent on.
 cat > .github/workflows/_probe.yml <<'EOF'
 name: probe
 on:
@@ -276,7 +276,7 @@ on:
     - cron: "0 4 * * 1"
 jobs:
   p:
-    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON('["self-hosted","buidler02","lxc"]') }}
+    runs-on: ${{ fromJSON('["self-hosted","buidler02","lxc"]') }}
     steps:
       - run: echo probe
 EOF
@@ -285,7 +285,8 @@ rm .github/workflows/_probe.yml
 
 # a secret wired at the caller that the member never declared -- both halves
 # read as correct on their own; the secret is dropped at the call boundary
-LINT_ONLY=ci-secrets ci/linter/run-all.sh    # (see fixtures/policy/secrets-*)
+WORKFLOW_POLICY_ROOT=ci/linter/fixtures/policy/secrets-undeclared \
+    python3 ci/linter/workflow_policy.py secrets    # -> exit 1, undeclared secret
 
 # an unstamped file in the shared set. A NEW probe rather than an edit to a
 # tracked workflow: the cleanup for that is `git checkout <file>`, which also

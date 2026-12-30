@@ -1,0 +1,10 @@
+name: a
+on:
+  workflow_call: {}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      TEST_BASE_PORT: '19200'
+    steps:
+      - run: bash ci/tools/storm.sh

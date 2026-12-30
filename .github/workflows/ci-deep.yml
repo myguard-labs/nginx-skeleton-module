@@ -1,4 +1,4 @@
-# sync-sha: 8e660793c7c5fae02967df8427fa4c6f81ac30f7516c2e03486998cc9ef36736
+# sync-sha: 645b3bac6b9423c43c2b03eac51014f856997c6f1cb686aa48008a7a5935dc2a
 name: CI Deep
 
 # Everything that is too slow for a pull request: all supported servers, 32-bit
@@ -107,7 +107,7 @@ jobs:
     name: Coverage report
     needs: security-scanners
     if: ${{ !cancelled() && (!inputs.part || inputs.part == 'all' || inputs.part == 'coverage') }}
-    runs-on: ${{ fromJSON(vars.POOL || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(!github.event.pull_request.head.repo.fork && vars.POOL || '["ubuntu-latest"]') }}
     timeout-minutes: 60
     env:
       TEST_BASE_PORT: '19400'
@@ -125,7 +125,7 @@ jobs:
           sudo apt-get -o DPkg::Lock::Timeout=120 install -y --no-install-recommends \
             build-essential curl libpcre2-dev zlib1g-dev \
             cpanminus libio-socket-ssl-perl gcovr
-          sudo cpanm --notest --quiet Test::Nginx
+          bash ci/tools/install-test-nginx.sh
 
       - name: Build instrumented, run every suite, report
         run: bash ci/tools/coverage.sh "$NGINX_VERSION"
@@ -141,7 +141,7 @@ jobs:
     name: Rename smoke
     needs: security-scanners
     if: ${{ !cancelled() && (!inputs.part || inputs.part == 'all' || inputs.part == 'rename') }}
-    runs-on: ${{ fromJSON(vars.POOL || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(!github.event.pull_request.head.repo.fork && vars.POOL || '["ubuntu-latest"]') }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

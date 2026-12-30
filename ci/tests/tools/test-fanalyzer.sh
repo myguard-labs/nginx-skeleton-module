@@ -30,7 +30,7 @@ json.dump(
                           "-MMD", "-MF", "a.d", "-Wp,-MMD,a.d",
                           "-fno-diagnostics-show-option",
                           "-fdiagnostics-format=sarif-stderr", "-fno-analyzer",
-                          "-Wno-analyzer-malloc-leak", "-w", "-fsyntax-only", "-c", "src/a.c", "-o", "a b.o"],
+                          "-Wno-analyzer-malloc-leak", "-w", "--no-warnings", "-fsyntax-only", "-c", "src/a.c", "-o", "a b.o"],
         }
     ],
     open(os.path.join(p, "compile_commands.json"), "w"),

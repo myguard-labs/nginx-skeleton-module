@@ -3,14 +3,14 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 # ci/tests/tools/run.sh -- run every regression test for the CI tooling itself:
-# the pin bumpers, the download verifier, the analyzer driver, the linter fetch.
+# the pin bumpers, the download verifier, the scripts that judge a report.
 #
 #   ci/tests/tools/run.sh             run test-*.sh and test_*.py beside this file
 #   ci/tests/tools/run.sh NAME...     run only these (file names, no path)
 #
 # No network, no root, no nginx tree: tools that would reach out are stubbed or
 # pointed at a loopback fixture. Needs bash, python3, git, perl, curl, gpg,
-# openssl, and gcc with its ASan and UBSan runtime.
+# openssl, unzip, and gcc with its ASan and UBSan runtime.
 #
 # The tests share nothing, so they run at the same time and each transcript is
 # printed whole. Exit: 0 all passed, 1 one or more failed, 2 nothing to run.

@@ -72,6 +72,7 @@ Exit: 0 all cases passed, 1 a case failed, 2 the fixture could not start.
 from __future__ import annotations
 
 import argparse
+import errno
 import http.client
 import os
 import pathlib
@@ -166,6 +167,11 @@ class Server:
         conf.write_text(
             CONF.format(prefix=self.prefix, module=self.module, port=self.port)
         )
+        # The wait below is content with any server on the port, so also with an old one.
+        with socket.socket() as probe:
+            probe.settimeout(1)
+            if probe.connect_ex(("127.0.0.1", self.port)) != errno.ECONNREFUSED:
+                raise SystemExit(f"port {self.port} is in use by another server")
         self.proc = subprocess.Popen(
             [self.nginx, "-p", str(self.prefix), "-c", str(conf)],
             stdout=subprocess.DEVNULL,

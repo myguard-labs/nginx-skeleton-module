@@ -17,4 +17,4 @@ lint_files_into FILES '^\.github/workflows/.*\.ya?ml$' "$@"
 
 need python3 "apt-get install python3"
 # Whole-tree by nature: it pairs callers with the members they call.
-exec python3 "$(git rev-parse --show-toplevel)/ci/linter/workflow_policy.py" inputs
+lint_workflow_policy inputs

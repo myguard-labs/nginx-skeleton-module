@@ -55,6 +55,28 @@ rule tabs       $'\t' 'nginx style is 4 spaces, no hard tabs'
 rule trailing   '[[:space:]]+$' 'trailing whitespace'
 rule width      '^.{81,}$' 'nginx style limit is 80 columns'
 
+# nginx walks these lists through `next`. An entry of ngx_list_push is not zeroed, so
+# without the assignment a later module follows a wild pointer.
+unset_next=$(awk '
+    function finish() {
+        if (var != "")
+            printf "  %s:%d:    [header-next: set %s->next = NULL]\n", file, start, var
+        var = ""
+    }
+    FNR == 1 || FNR > start + 12 { finish() }
+    var != "" && index($0, var "->next") && /NULL/ { var = "" }
+    /NOLINT-nginx/ { next }
+    match($0, /[A-Za-z_][A-Za-z0-9_]*[ \t]*=[ \t]*ngx_list_push[ \t]*\([^)]*headers_out\.(headers|trailers)[ \t]*\)/) {
+        finish()
+        var = substr($0, RSTART, RLENGTH); sub(/[ \t]*=.*/, "", var)
+        file = FILENAME; start = FNR
+    }
+    END { finish() }' "${FILES[@]}")
+if [ -n "$unset_next" ]; then
+    printf '%s\n' "$unset_next"
+    rc=1
+fi
+
 for f in "${FILES[@]}"; do
     case "$f" in
       *.c)
@@ -63,9 +85,6 @@ for f in "${FILES[@]}"; do
         # the FIRST ngx_ include, not a fixed head -N window: these files open
         # with a long licence/design comment that would push the includes out
         # of any window and make the check vacuous.
-        # Angle brackets only: a local "ngx_http_<mod>_*.h" is this module's
-        # own header and carries its own ngx_config.h include -- matching it
-        # here reported every well-formed file.
         # Either spelling. A file that opens with its module's own header is fine
         # when that header, or the local header IT opens with, leads with
         # <ngx_config.h>: follow local includes, a few levels at most.

@@ -1,7 +1,8 @@
-# sync-sha: e2cb2c1b4b87fadec37327e12970c0aefadcf5964b63ab3fa06e7842a4711c81
+# sync-sha: c827247d1d8181139089d5dc087e53a9d913c94b54e5603ea6084e9dc80005c2
 name: Valgrind
 
-# A request storm under Memcheck and one under Helgrind. Only in CI Deep.
+# The Test::Nginx suite and a request storm, under Memcheck and under Helgrind. Only
+# in CI Deep.
 # Memcheck sees uninitialised reads and leaks that ASan does not. Helgrind has
 # nothing to find until the module shares state between workers or threads.
 
@@ -22,18 +23,18 @@ permissions:
 jobs:
   soak:
     name: ${{ matrix.tool }}
-    runs-on: ${{ fromJSON(vars.POOL || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(!github.event.pull_request.head.repo.fork && vars.POOL || '["ubuntu-latest"]') }}
     timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
         include:
-          - tool: Memcheck
-            switch: USE_VALGRIND
-            port: '18254'
-          - tool: Helgrind
-            switch: USE_HELGRIND
-            port: '18255'
+          - tool: memcheck
+            port: '19500'
+          - tool: helgrind
+            port: '19600'
+    env:
+      TEST_BASE_PORT: ${{ matrix.port }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,7 +47,9 @@ jobs:
         run: |
           sudo apt-get -o DPkg::Lock::Timeout=120 update
           sudo apt-get -o DPkg::Lock::Timeout=120 install -y \
-            build-essential curl libpcre2-dev zlib1g-dev valgrind
+            build-essential curl libpcre2-dev zlib1g-dev valgrind \
+            cpanminus libio-socket-ssl-perl
+          bash ci/tools/install-test-nginx.sh
 
       - name: Restore build caches
         uses: ./.github/actions/build-cache # zizmor: ignore[self-repository] -- actionlint rejects $/
@@ -57,12 +60,21 @@ jobs:
       - name: Build debug nginx and module
         run: bash ci/tools/ci-build.sh nginx "$NGINX_VERSION" debug
 
-      # soak.sh passes the suppressions and --error-exitcode=99.
+      - name: The ports are free
+        run: bash ci/tools/max-port.sh "$TEST_BASE_PORT"
+
+      - name: Test::Nginx
+        env:
+          TOOL: ${{ matrix.tool }}
+        run: bash ci/tools/valgrind-suite.sh "$TOOL" ".build/nginx-${NGINX_VERSION}-debug"
+
       - name: Request storm
         env:
-          SWITCH: ${{ matrix.switch }}
-          SOAK_PORT: ${{ matrix.port }}
+          TOOL: ${{ matrix.tool }}
           SECONDS_TO_SOAK: ${{ inputs.soak_seconds }}
         run: |
-          export "$SWITCH=1"
+          case "$TOOL" in
+              memcheck) export USE_VALGRIND=1 ;;
+              helgrind) export USE_HELGRIND=1 ;;
+          esac
           bash ci/tools/soak.sh ".build/nginx-${NGINX_VERSION}-debug/objs/nginx" "$SECONDS_TO_SOAK" 4

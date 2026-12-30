@@ -56,9 +56,11 @@ args=()
 # Normalise codespell's exit status into this suite's 0/1/2 contract. It exits
 # 65 on findings (its own convention); run-all.sh happens to bucket that as
 # "findings", but the hook, lint.yml and a human reading the raw status all see
-# an undocumented value -- and a future codespell using 2 would be reported as
-# "tool missing", masking a real red. Reported by the
-# nginx-cache-turbo-module adoption 2026-08-10.
+# an undocumented value. Anything else is a check that did not run.
 rc=0
-codespell "${args[@]}" -- "${FILES[@]}" || rc=1
-exit "$rc"
+codespell "${args[@]}" -- "${FILES[@]}" || rc=$?
+case "$rc" in
+    0) exit 0 ;;
+    65) exit 1 ;;
+    *) echo "lint-spelling: codespell failed with status $rc" >&2; exit 2 ;;
+esac

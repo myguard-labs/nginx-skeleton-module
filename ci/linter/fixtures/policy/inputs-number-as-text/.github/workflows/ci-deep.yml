@@ -11,6 +11,6 @@ jobs:
     with:
       fuzz_seconds: ${{ inputs.fuzz_seconds }}
   half:
-    uses: ./.github/workflows/fuzzing.yml
+    uses: $/.github/workflows/fuzzing.yml
     with:
       fuzz_seconds: ${{ fromJSON('0') || inputs['fuzz_seconds'] }}

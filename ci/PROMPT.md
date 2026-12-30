@@ -412,8 +412,8 @@ ci/tools/prompt-section.sh --hash          # in the REFERENCE checkout
      `ci/linter/selftest.sh` plus `ci/linter/fixtures/policy/`.
    - **Runner identity** (step 13) — any change touching a `runs-on` or
      `SELF_HOSTED_ALLOWED`. Run probes 1 and 2. A single-change sync is the
-     likeliest way an inline pool or a fork ternary re-enters a target step 13
-     already cleaned.
+     likeliest way an inline pool or a selector without the fork test re-enters a
+     target step 13 already cleaned.
    - **No `src/`** (step 12) — everything scoped to `src/` selects nothing and
      reports success.
    - **File discovery that cannot fail** (step 27) — `grep -n 'mapfile.*< <(' ci/linter/lint-*.sh`.
@@ -610,8 +610,8 @@ is the thing an adopter copies first.
 
 Under `POOL_OWNED=no`, these hold for the whole run and are not revisited:
 
-- every `runs-on` is the approved `fromJSON(vars.POOL || '["ubuntu-latest"]')`
-  selector, which resolves to `ubuntu-latest` while `POOL` is unset (step 13)
+- every `runs-on` is the approved selector of step 13, which resolves to
+  `ubuntu-latest` while `POOL` is unset
 - `SELF_HOSTED_ALLOWED = False` in `ci/linter/workflow_policy.py`, and the
   `POOL` repo variable is never set (step 13)
 - no step may introduce a self-hosted selector "temporarily to measure something".
@@ -1037,14 +1037,14 @@ grep -rnE "runs-on:|vars\\.POOL" .github/workflows/
 in a `POOL` repo variable, read at dispatch:
 
 ```yaml
-runs-on: ${{ fromJSON(vars.POOL || '["ubuntu-latest"]') }}
+runs-on: ${{ fromJSON(!github.event.pull_request.head.repo.fork && vars.POOL || '["ubuntu-latest"]') }}
 ```
 
 Set `POOL` and the job runs on that pool; leave it unset and it falls back to
 `ubuntu-latest`. **That makes the workflows portable by construction** — an
 adopter copying them unedited gets hosted runners, because an unset variable is
-the safe arm. This replaced 15 copies of a `builder02` fork ternary; do not
-reintroduce one.
+the safe arm. A pull request from a fork gets a hosted runner too, as long as it
+leaves the workflows alone.
 
 **So the old portability hazard is gone, and step 13 is now short:**
 
@@ -1052,7 +1052,7 @@ reintroduce one.
 |---|---|
 | owns no self-hosted pool | **nothing.** Leave `POOL` unset. Confirm `SELF_HOSTED_ALLOWED = False` in `workflow_policy.py` |
 | owns a pool | set `POOL` in the repo's Actions variables to its own label list; set `SELF_HOSTED_ALLOWED = True` |
-| workflows carry an inline pool or a fork ternary | copied from an older revision — rewrite to the selector above |
+| workflows carry an inline pool, or a selector without the fork test | copied from an older revision — rewrite to the selector above |
 
 `SELF_HOSTED_ALLOWED` is the checker's half of the same decision. Left `True` in
 a hosted-only target it approves a self-hosted selector nobody intended; left
@@ -1060,11 +1060,11 @@ a hosted-only target it approves a self-hosted selector nobody intended; left
 not the access control — GitHub's fork-PR approval policy is — it is the check
 that the tree says what the owner meant.
 
-**Fork trust is no longer expressed in the workflows.** The old ternary sent
-fork PRs to hosted runners; that decision now lives in the repo's Actions
-setting (`Require approval for all external contributors`), because a repo
-variable is readable by a fork-PR run and cannot gate anything. Two consequences
-an adopter must not miss:
+**The selector does not protect the pool from a fork that edits a workflow.**
+GitHub runs the pull request's copy of the workflows, so such a fork writes its own
+`runs-on`. The real protection is the repo's Actions setting `Require approval for
+all external contributors`, and a reviewer who reads the workflow changes before
+approving. Two consequences an adopter must not miss:
 
 - **Check the approval policy is set**, or a fork PR runs unreviewed on the
   pool. Verify, do not assume:
@@ -1073,16 +1073,16 @@ an adopter must not miss:
 - **`pull_request_target` stays forbidden** and `check_runners` enforces it.
   It runs the base repo's workflow with full secrets against fork code, reads
   `vars.POOL` like any other job, and the approval policy does not gate it.
-  It is the one remaining way fork code reaches the pool.
+  With it, fork code reaches the pool without anyone approving it.
 
 **Then verify, both directions.** A grep proving no machine name is present says
 nothing about whether the *checker* agrees with the ownership decision.
 
 ```sh
-# 1. no selector has drifted back to an inline pool or a fork ternary
-grep -rnE "runs-on:.*(self-hosted|fork)" .github/workflows/
-#    -> MUST be empty for every target, pool-owned or not. The approved
-#       selector names no pool and no fork arm.
+# 1. no inline pool, and no selector that gives a fork the pool
+grep -rn "runs-on:.*self-hosted" .github/workflows/
+grep -rn "vars\.POOL" .github/workflows/ | grep -v "head\.repo\.fork &&"
+#    -> both MUST be empty for every target, pool-owned or not.
 
 # 2. the checker implements the ownership decision from step 3
 cat > .github/workflows/_probe.yml <<'EOF'
@@ -1110,7 +1110,7 @@ on:
     - cron: "0 4 * * 1"
 jobs:
   p:
-    runs-on: ${{ fromJSON(vars.POOL || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(!github.event.pull_request.head.repo.fork && vars.POOL || '["ubuntu-latest"]') }}
     steps:
       - run: echo probe
 EOF
@@ -1132,11 +1132,10 @@ not a reason to point a `runs-on` at hardware you do not control.
 
 **Only under `POOL_OWNED=yes`** is self-hosted available at all, and then it is
 opt-in: set the `POOL` variable and flip `SELF_HOSTED_ALLOWED`, never smuggled
-into the port. Fork trust is not expressed in the workflow — `vars.POOL` is
-readable by a fork-PR run and gates nothing — so it rests entirely on the repo's
-fork-PR approval policy plus the `pull_request_target` ban. Confirm the approval
-policy is `all_external_contributors` before setting `POOL`. Then read steps
-28–29 in full.
+into the port. The fork test in the selector is no protection against a fork that
+edits a workflow: that rests on the repo's fork-PR approval policy, a review of the
+workflow changes, and the `pull_request_target` ban. Confirm the approval policy is
+`all_external_contributors` before setting `POOL`. Then read steps 28–29 in full.
 
 "The target is ours and shares our build host" is a claim about **hardware and
 runner registration**, not about the GitHub org. A myguard-owned repo whose CI has
@@ -1270,7 +1269,8 @@ on the merge commit, against a tree identical to the PR head that already passed
 two runs get different concurrency keys, so `cancel-in-progress` cannot collapse
 them, and both are green — the only symptoms are the bill and a README that no longer
 describes what runs when. Measured on `nginx-cache-turbo-module` 2026-08-10: all six
-members carried both.
+members carried both. A `schedule:` or `workflow_dispatch:` of a member goes too: only
+`ci.yml` and `ci-deep.yml` decide when it runs, and `ci-cadence` checks that.
 
 **This is the point of no return**, and the only action in the job that can leave the
 repo with *no* PR gate at all. Do not take it until step 15 showed **every** member
@@ -1319,8 +1319,8 @@ Two things that break a called workflow and not a standalone one:
   triggering. Gates move to a `changes` job in the orchestrator with an explicit
   job-level `if`. See step 29 rule 8.
 
-A second entry point that is not `pull_request:` (a `schedule:`, a
-`workflow_dispatch:`) is fine and normal.
+A `schedule:` or `workflow_dispatch:` is fine on a workflow that nothing calls, such
+as `ci-deep.yml` and `bump.yml`.
 
 **Acceptance:**
 
@@ -1377,11 +1377,11 @@ The **rejected-test list** (front matter) applies to every test written in steps
 | `build-test.yml` | build, `.so` dlopens, bad config rejected, `-T` survives merged multi-context config, `-Werror`, Test::Nginx, runtime suite, unit suite native and (CI Deep) 32-bit |
 | `asan.yml` | the test suite under ASan/UBSan, static `--add-module`; request storm in CI Deep |
 | `fuzzing.yml` | replay every past crash and the corpus; fresh fuzz of **every** target in CI Deep |
-| `valgrind.yml` | memcheck and helgrind soaks, CI Deep only |
+| `valgrind.yml` | the Test::Nginx suite and a request storm under memcheck and helgrind, judged by the reports; CI Deep only |
 | `security-scanners.yml` | flawfinder ≥4 blocks, clang-tidy blocks (checks pinned in `.clang-tidy`), **`gcc -fanalyzer` blocks**, semgrep ≥WARNING |
-| `codeql.yml` | CodeQL over the **module TU only**, CI Deep only |
+| `codeql.yml` | CodeQL over the **module TU only**, red on a finding and when a source is not in the database; CI Deep only |
 | `ci-deep.yml` | monthly and by hand, whole or one `part`: calls the files above with full settings, on nginx mainline+stable+angie; coverage |
-| `bump.yml` | weekly pin bump + `ci/vendor/nginx-tests` submodule update |
+| `bump.yml` | weekly pin bump as a pull request with a signed commit; a newer `ci/vendor/nginx-tests` is only named in it |
 
 Also port, adapting paths: `.github/versions.env` (single source of truth for
 version **and sha256** pins — tarballs verified by digest, not version string),
@@ -1491,9 +1491,10 @@ module regression and is not one.
 
 Presence of `TEST_NGINX_PORT` is not the check. The check is a **distinct job-level
 band** per workflow (the reference uses `TEST_BASE_PORT` 19200 in `build-test.yml`,
-19400 in `ci-deep.yml`), verified by `ci/tools/max-port.sh` **before the first step
+19400 in `ci-deep.yml`) of 64 ports, verified by `ci/tools/max-port.sh` **before the first step
 that binds it** — which means before `prove`, not merely before the runtime driver.
-Any binder counts, not just the runtime driver: `prove` binds too. The reference
+Any binder counts, not just the runtime driver: `prove` binds too, and so does a
+script of `ci/tools/` that starts a server, which `ci-ports` finds by itself. The reference
 shipped this in the wrong place until 2026-08-02;
 `fixtures/policy/verify-after-bind` is the negative control that keeps it right.
 
@@ -1686,7 +1687,8 @@ Two gates that are green by default and prove nothing by default.
 
 - **Replay-then-fuzz order in `ci/fuzz/run.sh`**: recorded regressions first (fast,
   deterministic), then the timed run. A crash that returns must fail in
-  seconds, not after the fresh budget.
+  seconds, not after the fresh budget. A file that no target reads (a corpus
+  directory without a target, a directory in `regressions/`) must fail the run.
 - **The ASan soak (`asan.yml`) must drive the module's real request shape** — its
   directives enabled, its body path exercised — not a default config where the
   handler never runs. Verify it reaches the module with evidence: a counter, a log
@@ -1709,7 +1711,7 @@ Each is a file that keeps reporting success while pointed at the wrong target:
 - `valgrind.supp` — needs **target-specific** nginx-core suppressions. A copied one
   can suppress the module's own errors.
 - `codeql.yml` — the TU filter needs the target's file names, or CodeQL analyses
-  nothing and passes.
+  nothing and passes. `ci/tools/check-codeql-db.sh` looks for every `src/*.c`.
 - `ci-deep.yml` — the matrix needs the target's nginx/angie compatibility range, not
   the reference's.
 
@@ -1731,7 +1733,9 @@ suite. `COVERAGE_FAIL_UNDER` exists for a target that decides otherwise.
 
 Watch the option spelling: `--gcov-object-directory` fails argparse on gcovr below
 7.0. The condition is the gcovr major version the job actually runs, not whether a
-pin exists. `--object-directory` is accepted by both.
+pin exists. `--object-directory` is accepted by both. It names the directory where
+the compiler ran, `$BUILD`: from another one gcov does not find the nginx headers, and
+gcovr stops, or drops the lines of that object when told to ignore the error.
 
 **Acceptance:** the reported figure moves when a test is deleted (prove it, then
 restore); the filter names the target's `src/`.

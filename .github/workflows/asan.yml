@@ -1,4 +1,4 @@
-# sync-sha: 79e90475ca0c76197166d8f8cab7726dbd0febc79526ec3a4304ae7b63c64264
+# sync-sha: bdd455a4397e6794f8f097e4f430ff839b9e09c2ec4800ccb4db880973cbdb1a
 name: A/UBSan
 
 # The test suite against a server with the module and both sanitizers linked in.
@@ -22,7 +22,7 @@ permissions:
 jobs:
   asan:
     name: ASan and UBSan
-    runs-on: ${{ fromJSON(vars.POOL || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(!github.event.pull_request.head.repo.fork && vars.POOL || '["ubuntu-latest"]') }}
     timeout-minutes: 45
     env:
       TEST_BASE_PORT: '19300'
@@ -43,7 +43,7 @@ jobs:
           sudo apt-get -o DPkg::Lock::Timeout=120 install -y \
             build-essential curl libpcre2-dev libssl-dev zlib1g-dev \
             cpanminus libio-socket-ssl-perl
-          sudo cpanm --notest --quiet Test::Nginx
+          bash ci/tools/install-test-nginx.sh
 
       - name: Restore build caches
         uses: ./.github/actions/build-cache # zizmor: ignore[self-repository] -- actionlint rejects $/

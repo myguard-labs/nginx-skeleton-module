@@ -1,4 +1,4 @@
-# sync-sha: eabed1bd20b8f345fbaacb673f6c76c4b350a471411cdeb9d942b0ea05cb4650
+# sync-sha: b5be7891a4da7b18a7587305f8457e7aaa57170ae778d350784c639b12c53ee0
 name: Fuzzing
 
 # CI calls this for source changes: replay the known crashes and the corpus.
@@ -22,7 +22,7 @@ permissions:
 jobs:
   fuzz:
     name: ${{ inputs.fuzz_seconds > 0 && 'Fuzz' || 'Replay' }}
-    runs-on: ${{ fromJSON(vars.POOL || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(!github.event.pull_request.head.repo.fork && vars.POOL || '["ubuntu-latest"]') }}
     timeout-minutes: 330
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

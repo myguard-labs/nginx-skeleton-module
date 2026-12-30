@@ -12,6 +12,9 @@
 #                          all                              -- every tracked file
 #                        and an explicit file list passed in "$@" by run-all.sh.
 #   need <tool> <hint>   hard-fail with an install hint when a linter is absent
+#   lint_workflow_policy <check>
+#                        run a check of workflow_policy.py on the whole tree; in
+#                        staged mode on what the commit will hold
 #   say / warn / die     consistent output
 #
 # Missing tools are a HARD FAILURE, never a silent skip: a gate that quietly
@@ -73,4 +76,21 @@ lint_files_into() {
     list="$(lint_files "$@")" || die "file discovery failed"
     _lint_out=()
     [ -z "$list" ] || mapfile -t _lint_out <<<"$list"
+}
+
+# In staged mode the check reads a copy of the index. The worktree may already have
+# the fix that is missing in the commit, or a file that it will not hold.
+lint_workflow_policy() {
+    local root tmp
+    root="$(repo_root)"
+    if [ "${LINT_MODE:-all}" != staged ]; then
+        exec python3 "$root/ci/linter/workflow_policy.py" "$1"
+    fi
+    tmp="$(mktemp -d)" || die "mktemp failed"
+    # shellcheck disable=SC2064  # tmp is local: expand it now
+    trap "rm -rf -- '$tmp'" EXIT
+    git -C "$root" ls-files -z -- .github ci/tools README.md \
+        | git -C "$root" checkout-index -z --stdin --prefix="$tmp/" \
+        || die "cannot read the index"
+    WORKFLOW_POLICY_ROOT="$tmp" python3 "$root/ci/linter/workflow_policy.py" "$1"
 }

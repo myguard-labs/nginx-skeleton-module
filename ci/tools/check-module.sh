@@ -6,7 +6,7 @@
 # the .so loads, its directives survive a merged config, a bad value is refused,
 # and the module's own sources are clean under strict warnings.
 #
-#   ci/tools/check-module.sh .build/nginx-1.31.3-debug
+#   ci/tools/check-module.sh .build/nginx-VERSION-debug
 #
 # Starts no server (`nginx -t` and `-T` only). Exit: 0 all passed, 1 one failed,
 # 2 no usable build tree.
@@ -48,15 +48,21 @@ for want in "location /a" "location /b/inner" "location /c"; do
     grep -qF "$want" <<<"$dump" || { echo "FAIL: -T lost '$want'" >&2; exit 1; }
 done
 
-# A typo in a mode must not quietly mean "off".
-echo "== an invalid value is refused"
-conf 'server { listen 18098; location /t { skel bogus_mode; empty_gif; } }'
-if run -t 2>"$tmp/out"; then
-    echo "FAIL: 'skel bogus_mode' was accepted" >&2
-    exit 1
-fi
-grep -q "invalid value" "$tmp/out" \
-    || { echo "FAIL: refused for another reason:" >&2; cat "$tmp/out" >&2; exit 1; }
+# refuse DIRECTIVE MESSAGE: a typo must not quietly mean "off".
+refuse() {
+    conf "server { listen 18098; location /t { $1 } }"
+    if run -t 2>"$tmp/out"; then
+        echo "FAIL: '$1' was accepted" >&2
+        exit 1
+    fi
+    grep -q "$2" "$tmp/out" \
+        || { echo "FAIL: '$1' was refused for another reason:" >&2; cat "$tmp/out" >&2; exit 1; }
+}
+echo "== a bad value of every directive and an unknown directive are refused"
+refuse 'skel bogus_mode;' 'invalid value'
+refuse 'skel_status 999;' 'invalid value'
+refuse 'skel_max_body lots;' 'invalid value'
+refuse 'skel_no_such_directive on;' 'unknown directive'
 
 # Separate from the module build, which uses nginx's own laxer flags.
 echo "== strict compile"

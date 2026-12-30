@@ -26,10 +26,10 @@
 . "$(git rev-parse --show-toplevel)/ci/linter/lib.sh"
 
 FILES=()
-lint_files_into FILES '^\.github/workflows/.*\.ya?ml$' "$@"
-[ "${#FILES[@]}" -gt 0 ] || { echo "lint-ci-ports: no workflow files to check"; exit 0; }
+lint_files_into FILES '^(\.github/workflows/.*\.ya?ml|ci/tools/.*\.sh)$' "$@"
+[ "${#FILES[@]}" -gt 0 ] || { echo "lint-ci-ports: no workflow or tool script to check"; exit 0; }
 
 need python3 "apt-get install python3"
 # Whole-tree by nature: band UNIQUENESS is a property of the set of workflows,
 # so the file list only decides whether this checker is relevant to the change.
-exec python3 "$(git rev-parse --show-toplevel)/ci/linter/workflow_policy.py" ports
+lint_workflow_policy ports

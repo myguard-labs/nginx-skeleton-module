@@ -1,5 +1,6 @@
 .build/
 ci/t/servroot/
+valgrind-logs/
 ci/fuzz/fuzz_scan
 ci/fuzz/fuzz_body
 ci/fuzz/corpus-min/
