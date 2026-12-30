@@ -10,7 +10,7 @@
 #
 # No network, no root, no nginx tree: tools that would reach out are stubbed or
 # pointed at a loopback fixture. Needs bash, python3, git, perl, curl, gpg,
-# openssl and gcc.
+# openssl, and gcc with its ASan and UBSan runtime.
 #
 # The tests share nothing, so they run at the same time and each transcript is
 # printed whole. Exit: 0 all passed, 1 one or more failed, 2 nothing to run.

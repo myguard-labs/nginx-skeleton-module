@@ -119,8 +119,9 @@ for pin in "${PINS[@]}"; do
         newest_major=""
         top="$major"
         while read -r t; do
-            # The tag goes into a perl expression below: plain characters only.
-            [[ "$t" =~ ^v?([0-9]+)(\.[A-Za-z0-9._-]*)?$ ]] || continue
+            # Numbers only: the tag goes into a perl expression below, and `sort -V`
+            # puts a -rc after its release.
+            [[ "$t" =~ ^v?([0-9]+)(\.[0-9]+)*$ ]] || continue
             if [ "$((10#${BASH_REMATCH[1]}))" -gt "$((10#$top))" ]; then
                 top="${BASH_REMATCH[1]}"
                 newest_major="$t"

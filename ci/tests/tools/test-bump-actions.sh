@@ -131,8 +131,9 @@ for env in GH_TAG_OF=tree 'GH_TAGS=v1.9};system("touch\x20pwned");#'; do
     [ ! -e "$work/repo/pwned" ]
 done
 
-# 1.2.0 is the higher one: not v1.1.9, a newer backport, and the "v" does not count.
-(cd "$work/repo" && GH_TAGS="v1.1.9 1.2.0" PATH="$work/bin:$PATH" bash ci/tools/bump-actions.sh >/dev/null)
+# 1.2.0 is the higher one: not v1.1.9, a newer backport, nor its own candidate, and
+# the "v" does not count.
+(cd "$work/repo" && GH_TAGS="v1.1.9 1.2.0 v1.2.0-rc.1" PATH="$work/bin:$PATH" bash ci/tools/bump-actions.sh >/dev/null)
 grep -q 'actions/example@a\{40\} # 1.2.0$' "$work/repo/.github/workflows/test.yml"
 
 # No pins at all is a clean no-op (grep's "no match" exit 1 is not an error).

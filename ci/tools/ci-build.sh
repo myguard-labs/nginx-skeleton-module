@@ -233,9 +233,13 @@ if [ "$MODE" = "asan" ]; then
     if "${CC:-cc}" --version 2>/dev/null | grep -qi clang; then
         # The nginx core trips a few benign UBSan sub-checks; silence only those.
         SAN="$SAN -fno-sanitize=function,nonnull-attribute,pointer-overflow"
+        LD_OPT="$SAN"
+    else
+        # The shared libubsan of GCC ignores log_path beside ASan, and then its
+        # report ends up in an error log that nobody reads.
+        LD_OPT="$SAN -static-libasan -static-libubsan"
     fi
     CC_OPT="$SAN -Wall"
-    LD_OPT="$SAN"
     ADD_MODULE="--add-module=$MODULE_DIR"
 fi
 

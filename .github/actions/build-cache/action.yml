@@ -1,4 +1,4 @@
-# sync-sha: 5bdf99f9b36d81e944d489ff5a86042c37b5e4f2370c9b4a03939d3ce96743cc
+# sync-sha: 58a9f9f556d9d87fa66a10c21d3d7518dc48d4ce08174dc8ee133628f665516f
 name: Build cache
 description: >-
   Restore the ccache + nginx source/build caches for one build mode. Hybrid by
@@ -120,12 +120,9 @@ runs:
       run: |
         set -euo pipefail
         # Present on the self-hosted runners already. The install path is for a
-        # hosted runner, which every consumer of this action reaches the same
-        # way: `runs-on` falls back to ubuntu-latest when
-        # the variable POOL is not set. (codeql.yml is not
-        # one of them -- it does not use this action, because ccache serving a
-        # hit without running cc is incompatible with CodeQL's tracer.) Cheap
-        # to check, and it keeps the template portable to a fresh runner image.
+        # hosted runner, where a job lands when the variable POOL is not set.
+        # codeql.yml has ccache too, but builds with NO_CACHE=1: the tracer sees
+        # nothing when ccache answers.
         need=()
         for pkg in ccache mold eatmydata; do
           command -v "$pkg" >/dev/null || need+=("$pkg")

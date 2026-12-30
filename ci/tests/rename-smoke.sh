@@ -32,7 +32,7 @@ if grep -RIni 'foo''eton' . --exclude-dir=.git --exclude-dir=.build; then
     echo "FAIL: the rename corrupted the word 'skeleton'" >&2
     exit 1
 fi
-if grep -RInE '\bsk''el\b|\bSK''EL\b' src/ config ci/t/ ci/fuzz/*.c ci/tools/ci-build.sh ci/tools/check-module.sh; then
+if grep -RInP 'sk''el(?!eton)|SK''EL(?!ETON)' src/ config ci/t/ ci/fuzz/*.c ci/tools/ci-build.sh ci/tools/check-module.sh; then
     echo "FAIL: a placeholder survived the rename" >&2
     exit 1
 fi

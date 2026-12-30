@@ -1,4 +1,4 @@
-# sync-sha: 1e3962ed39670141c43a240c5390c93fd94f87910dfdef38d1c53b8da409ed9f
+# sync-sha: 79e90475ca0c76197166d8f8cab7726dbd0febc79526ec3a4304ae7b63c64264
 name: A/UBSan
 
 # The test suite against a server with the module and both sanitizers linked in.
@@ -72,7 +72,7 @@ jobs:
           TEST_NGINX_PORT: ${{ env.TEST_BASE_PORT }}
           TEST_NGINX_SERVROOT: ${{ github.workspace }}/ci/t/servroot
           TEST_NGINX_TIMEOUT: "30"
-        run: prove -v ci/t/
+        run: bash ci/tools/sanitizer-suite.sh prove -v ci/t/
 
       - name: Request storm
         if: inputs.soak_seconds > 0
