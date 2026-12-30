@@ -1,4 +1,4 @@
-# sync-sha: 645b3bac6b9423c43c2b03eac51014f856997c6f1cb686aa48008a7a5935dc2a
+# sync-sha: 0ac7ed429a7257663cd2cbcde2df56f94c14200d84991e7215b565746009fe04
 name: CI Deep
 
 # Everything that is too slow for a pull request: all supported servers, 32-bit
@@ -131,7 +131,7 @@ jobs:
         run: bash ci/tools/coverage.sh "$NGINX_VERSION"
 
       - name: Upload the report
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-report
           path: .build/coverage

@@ -1,4 +1,4 @@
-# sync-sha: aff37642d9afc5c18d94ebc2108daa9a3a879ec04708ef5c78e130d54d2b1fbf
+# sync-sha: 8bfd046fd9a48a45bebcc6ce19122d25b53672227e4105dfdd9864c17a8ca80d
 name: Security scanners
 
 # Static analysis of src/. Every tool blocks:
@@ -38,7 +38,7 @@ jobs:
             cppcheck flawfinder clang-tidy bear python3 python3-pip pipx curl \
             build-essential libpcre2-dev zlib1g-dev
           # ci/tools/bump-tools.sh moves this pin.
-          SEMGREP_PIN="semgrep==1.173.0"
+          SEMGREP_PIN="semgrep==1.190.0"
           SEMGREP_WANT="${SEMGREP_PIN#semgrep==}"
           if command -v pipx >/dev/null; then
             # Without --force an older semgrep in a kept venv stays, with exit 0.
@@ -144,7 +144,7 @@ jobs:
 
       - name: Upload reports
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: security-reports
           path: |

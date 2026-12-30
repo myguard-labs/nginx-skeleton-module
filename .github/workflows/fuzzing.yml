@@ -1,4 +1,4 @@
-# sync-sha: b5be7891a4da7b18a7587305f8457e7aaa57170ae778d350784c639b12c53ee0
+# sync-sha: c14c94974dcda20e85f00c3362e6e939a2a19eeccac817955d38ab877e863ae9
 name: Fuzzing
 
 # CI calls this for source changes: replay the known crashes and the corpus.
@@ -62,7 +62,7 @@ jobs:
       # The input that crashed is the only way to reproduce it.
       - name: Upload crashes
         if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-crashes
           path: ci/fuzz/crash-*
@@ -71,7 +71,7 @@ jobs:
 
       - name: Upload the minimized corpus
         if: ${{ inputs.fuzz_seconds > 0 }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-corpus
           path: ci/fuzz/corpus-min
