@@ -130,11 +130,11 @@ def _check_loop(cycle: str) -> list[str]:
     for sig in SIGNALS:
         if inner.count(f"sigaddset(&set, {sig});") != 1:
             problems.append(f"single-process mask does not block {sig}")
-    problems += _check_mask_order(inner, single)
+    problems += _check_mask_order(inner, cycle)
     return problems
 
 
-def _check_mask_order(inner: str, single: str) -> list[str]:
+def _check_mask_order(inner: str, cycle: str) -> list[str]:
     """The set is built before sigprocmask(); the flag is its success branch."""
     call = inner.find(MASK_CALL)
     if call < 0:
@@ -151,13 +151,13 @@ def _check_mask_order(inner: str, single: str) -> list[str]:
     failure = braced(inner, MASK_OPEN)
     tail = inner[failure[1] :] if failure else ""
     success = braced(tail, " else {") if tail.startswith(" else {") else None
-    # A reset later in the loop would disable the next masked wait.
+    # A reset elsewhere in the cycle file would disable the next masked wait.
     if (
         failure is None
         or success is None
         or FLAG_ASSIGN.search(failure[0])
         or len(FLAG_ON.findall(success[0])) != 1
-        or len(FLAG_ASSIGN.findall(single)) != 1
+        or len(FLAG_ASSIGN.findall(cycle)) != 1
     ):
         problems.append(
             "ngx_single_wait_masked is not set only in the sigprocmask() success branch"
@@ -189,6 +189,8 @@ def _check_wait(epoll_source: str) -> list[str]:
     if epoll is None:
         return ["ngx_epoll_process_events() boundary not found once"]
     problems = []
+    if FLAG_ASSIGN.search(epoll_source):
+        problems.append("epoll must not assign ngx_single_wait_masked")
     first = braced(epoll, WAIT_OPEN)
     if (
         first is None

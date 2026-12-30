@@ -45,18 +45,34 @@ class TestSourceTree(unittest.TestCase):
 
 
 class TestSignalMask(unittest.TestCase):
-    def test_flag_reset_after_first_wait_is_rejected(self):
+    def setUp(self):
         with (
             patch.dict(sys.modules),
             patch.object(sys, "path", [str(TOOLS), *sys.path]),
         ):
-            checker = runpy.run_path(str(TOOLS / "check_single_process_sigmask.py"))
-        helper = checker["helper"]
-        loop = checker["SINGLE_START"] + helper.LOOP_BLOCK + helper.LOOP_ANCHOR
+            self.checker = runpy.run_path(
+                str(TOOLS / "check_single_process_sigmask.py")
+            )
+
+    def test_epoll_must_only_read_the_flag(self):
+        wait = self.checker["EPOLL_START"] + self.checker["helper"].WAIT_REPLACEMENT
+        check = self.checker["_check_wait"]
+        self.assertEqual(check(wait + "}\n"), [])
+        problems = check(wait + "    ngx_single_wait_masked = 0;\n}\n")
+        self.assertIn("epoll must not assign ngx_single_wait_masked", problems)
+
+    def test_flag_reset_after_first_wait_is_rejected(self):
+        helper = self.checker["helper"]
+        loop = self.checker["SINGLE_START"] + helper.LOOP_BLOCK + helper.LOOP_ANCHOR
         loop += "            return;\n        }\n"
         end = "    }\n}\n"
-        check = checker["_check_loop"]
+        check = self.checker["_check_loop"]
         self.assertEqual(check(loop + end), [])
+        extra = "void reset(void) { ngx_single_wait_masked = 0; }\n"
+        self.assertIn(
+            "not set only in the sigprocmask() success branch",
+            " ".join(check(loop + end + extra)),
+        )
         self.assertEqual(
             check(loop + "        if (ngx_single_wait_masked == 1) {}\n" + end), []
         )
