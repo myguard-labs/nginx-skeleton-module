@@ -163,6 +163,10 @@ policy_ 1 prove-band-not-passed-through ports
 policy_ 1 member-with-push cadence
 policy_ 0 member-with-push-ok cadence
 
+# A manual run passes numbers as text, and the called workflow then never starts.
+policy_msg_ inputs-number-as-text inputs '2 finding'
+policy_ 0 inputs-number-ok inputs
+
 # The three ways a secret goes missing between a caller and a member, none of
 # which fails anything at the time it is introduced. `inherit` is green and
 # merely over-broad; an untyped declaration starts the call with an empty

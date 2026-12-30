@@ -1,4 +1,4 @@
-# sync-sha: 31b7a920e7201289136ef33fa5c494b8e9028fe7db58f0cc07fefcda756301bd
+# sync-sha: 844f0a5d058c2de64ca7c70221be225bc3705f3724c1cd8542b200df91a40baa
 name: Lint
 
 # The ci/linter/ scripts that a developer runs locally, and the tests of the CI
@@ -43,7 +43,7 @@ jobs:
         env:
           # Every checker except "c", which security-scanners.yml covers. One long
           # line: selftest.sh reads it with sed and fails on a folded scalar.
-          LINT_ONLY: nginx sh python perl yaml spelling ci-runners ci-ports ci-cadence ci-secrets sync-stamp docs-drift prompt-steps
+          LINT_ONLY: nginx sh python perl yaml spelling ci-runners ci-ports ci-cadence ci-secrets ci-inputs sync-stamp docs-drift prompt-steps
         run: ci/linter/run-all.sh
 
       # The pin bumpers run weekly with write access, and nobody watches them.

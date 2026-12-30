@@ -8,6 +8,7 @@
     ci/linter/workflow_policy.py docs        README <-> workflows drift
     ci/linter/workflow_policy.py cadence     one PR entry point per member
     ci/linter/workflow_policy.py secrets     typed per-member secrets, no inherit
+    ci/linter/workflow_policy.py inputs      numbers of a manual run go through fromJSON
 
 Each subcommand is wrapped by a ci/linter/lint-*.sh so run-all.sh picks it up by
 glob and a human can select it with LINT_ONLY. Exit: 0 clean, 1 findings,
@@ -755,12 +756,61 @@ def check_secrets() -> int:
     )
 
 
+def check_inputs() -> int:
+    """A number from `workflow_dispatch` reaches a member through fromJSON().
+
+    GitHub hands the inputs of a manual run over as strings, `type: number`
+    included. A member that declares the input as a number then refuses to
+    start: the run shows no job and no log for that call.
+
+    One shape only, a single fromJSON() around the whole value, also where an
+    input is just a condition: an expression is not worth parsing here.
+    """
+    errors: list[str] = []
+    numbers: dict[str, set[str]] = {}
+
+    for path in workflows():
+        node = (data := load(path)).get("on", data.get(True))
+        call = node.get("workflow_call") if isinstance(node, dict) else None
+        inputs = call.get("inputs") if isinstance(call, dict) else None
+        numbers[path.name] = {
+            name
+            for name, spec in (inputs or {}).items()
+            if isinstance(spec, dict) and spec.get("type") == "number"
+        }
+
+    for path in workflows():
+        data = load(path)
+        if "workflow_dispatch" not in events(data):
+            continue
+        for job, spec in jobs(data):
+            uses = spec.get("uses")
+            if not isinstance(uses, str) or not uses.startswith("./"):
+                continue
+            passed = spec.get("with") or {}
+            for name in sorted(
+                numbers.get(uses.rsplit("/", 1)[1], set()) & set(passed)
+            ):
+                value = str(passed[name])
+                wrapped = re.fullmatch(r"\$\{\{\s*fromJSON\([^()]*\)\s*\}\}", value)
+                if re.search(r"\binputs\b", value) and not wrapped:
+                    errors.append(
+                        f"{path.name} job `{job}` passes `{name}` as text -- "
+                        "wrap the whole expression in fromJSON()"
+                    )
+
+    return report(
+        "lint-ci-inputs", errors, "every number of a manual run goes through fromJSON"
+    )
+
+
 COMMANDS = {
     "runners": check_runners,
     "ports": check_ports,
     "docs": check_docs,
     "cadence": check_cadence,
     "secrets": check_secrets,
+    "inputs": check_inputs,
 }
 
 

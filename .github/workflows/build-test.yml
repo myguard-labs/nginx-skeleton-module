@@ -1,4 +1,4 @@
-# sync-sha: 0bfcf4c92aad5a864111211b4ab9d485c67d7d475a1db7972dbcb5b1d06c2d05
+# sync-sha: 4c558563a6bd8b12096d3c4061278b4c325698088634f3e7611dba3280a72911
 name: Build&Test
 
 # Build one server with the module and run every test on it. CI calls this for
@@ -84,8 +84,7 @@ jobs:
         run: bash ci/tests/unit/run.sh
 
       # Catches size_t/int truncation that 64-bit types absorb. `clean` first:
-      # the objects of the step above have the wrong ELF class. The tree is
-      # configured for amd64, so NGX_PTR_SIZE and NGX_MAX_*_VALUE stay 64-bit.
+      # the objects of the step above have the wrong ELF class.
       - name: Unit tests (32-bit)
         if: inputs.full && env.FLAVOR == 'nginx'
         env:

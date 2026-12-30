@@ -1420,9 +1420,10 @@ specific way of reporting clean while measuring nothing.
   `bits/libc-header-start.h`, a fatal include error, not a link error) and a
   `run.sh clean` first — the native run just left 64-bit `*.o` in the same
   directory, and relinking them either fails on mixed ELF classes or silently
-  passes against stale objects. Its limit: the build tree is configured for amd64, so
-  `NGX_PTR_SIZE` and the `NGX_MAX_*_VALUE` macros keep 64-bit values, and code that
-  depends on them is not tested by this run.
+  passes against stale objects. The build tree is configured for amd64;
+  `ci/tests/unit/abi/ngx_auto_config.h` comes before `objs/` and corrects
+  `NGX_PTR_SIZE` and the `NGX_MAX_*_VALUE` macros. Without it `ngx_atoi()` refuses
+  every number. `abi/check.c` stops the build when the sizes do not fit the compiler.
 - **`gcc -fanalyzer`** (`security-scanners.yml`, via `ci/tools/fanalyzer.sh`).
   A second engine, not a clang wrapper: the two overlap partly and each catches
   leaks the other misses. Three traps, all of which exit 0 having proven nothing.

@@ -1,4 +1,4 @@
-# sync-sha: bbf85cc327d169ee853630d378842cf8c2e9488e9805e2d720282fad3d7cbd8f
+# sync-sha: 8e660793c7c5fae02967df8427fa4c6f81ac30f7516c2e03486998cc9ef36736
 name: CI Deep
 
 # Everything that is too slow for a pull request: all supported servers, 32-bit
@@ -68,15 +68,15 @@ jobs:
     if: ${{ !inputs.part || inputs.part == 'all' || inputs.part == 'fuzz' }}
     uses: ./.github/workflows/fuzzing.yml # zizmor: ignore[self-repository] -- actionlint rejects $/
     with:
-      # A schedule has no inputs. A manual 0 means replay only.
-      fuzz_seconds: ${{ github.event_name == 'schedule' && 14400 || inputs.fuzz_seconds }}
+      # A schedule has no inputs, and a manual run passes a number as text.
+      fuzz_seconds: ${{ fromJSON(github.event_name == 'schedule' && '14400' || inputs.fuzz_seconds) }}
 
   asan:
     name: A/UBSan
     if: ${{ !inputs.part || inputs.part == 'all' || inputs.part == 'asan' }}
     uses: ./.github/workflows/asan.yml # zizmor: ignore[self-repository] -- actionlint rejects $/
     with:
-      soak_seconds: ${{ github.event_name == 'schedule' && 600 || inputs.soak_seconds }}
+      soak_seconds: ${{ fromJSON(github.event_name == 'schedule' && '600' || inputs.soak_seconds) }}
 
   valgrind:
     name: Valgrind
@@ -84,7 +84,7 @@ jobs:
     if: ${{ !cancelled() && (!inputs.part || inputs.part == 'all' || inputs.part == 'valgrind') }}
     uses: ./.github/workflows/valgrind.yml # zizmor: ignore[self-repository] -- actionlint rejects $/
     with:
-      soak_seconds: ${{ github.event_name == 'schedule' && 600 || inputs.soak_seconds }}
+      soak_seconds: ${{ fromJSON(github.event_name == 'schedule' && '600' || inputs.soak_seconds) }}
 
   codeql:
     name: CodeQL

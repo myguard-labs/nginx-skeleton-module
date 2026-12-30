@@ -18,6 +18,7 @@ finding shellcheck could have named in two seconds. Every script is standalone;
 | `lint-ci-ports.sh` | `.github/workflows/` | every port-binding job declares a distinct `TEST_BASE_PORT` band, binds it, and verifies it above the FIRST binding step |
 | `lint-ci-cadence.sh` | `.github/workflows/` | a `workflow_call` member carries no `push:`/`pull_request:` of its own, so it runs once per change rather than twice on two uncancellable concurrency keys (`schedule:` allowed) |
 | `lint-ci-secrets.sh` | `.github/workflows/` | a `workflow_call` member declares the secrets it needs with `required: true`; callers wire them by name and never use `secrets: inherit` |
+| `lint-ci-inputs.sh` | `.github/workflows/` | a number typed into a manual run goes through `fromJSON()` before it reaches a called workflow, or that workflow never starts |
 | `lint-sync-stamp.sh` | `.github/workflows/`, `.github/scripts/`, `.github/actions/` | every skeleton-shared file carries a current `# sync-sha:` stamp, so an adopter can diff two repos' `--list` output and see exactly what drifted |
 | `lint-docs-drift.sh` | `.github/workflows/`, `README.md` | every workflow documented, every documented workflow exists |
 | `lint-prompt-steps.sh` | `ci/PROMPT.md`, `README.md`, `ci/feedback/`, `ci/tools/`, `ci/linter/` | every `step N` citation names a step `ci/PROMPT.md` defines, and the step sequence has no gap or duplicate |
@@ -356,7 +357,7 @@ Local `uses: ./...` lines all carry `ignore[self-repository]`. zizmor wants
 
 `.github/workflows/lint.yml` runs `install-linters.sh` then
 `LINT_ONLY="nginx sh python perl yaml spelling ci-runners ci-ports ci-cadence
-ci-secrets sync-stamp docs-drift" run-all.sh` — the same entry point as the
+ci-secrets ci-inputs sync-stamp docs-drift" run-all.sh` — the same entry point as the
 hook, so a clone that never enabled `core.hooksPath` still cannot land a
 regression.
 
