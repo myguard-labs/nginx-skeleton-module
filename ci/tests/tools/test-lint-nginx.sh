@@ -51,6 +51,7 @@ refused "a header without next" "$inc$push" 'header-next: set h->next'
 refused "a trailer without next, before one with it" \
     "$inc    t = ngx_list_push(&r->headers_out.trailers);\n$push    h->next = NULL;\n" 'header-next: set t->next'
 refused "next of another header" "$inc$push    other_h->next = NULL;\n" 'header-next: set h->next'
+refused "next only in a comment" "$inc$push    /* h->next = NULL; */\n" 'header-next: set h->next'
 refused "a comparison with next" "$inc$push    if (h->next == NULL) return;\n" 'header-next: set h->next'
 printf '%b' "$inc    h = ngx_list_push(\&r->headers_out.headers); if (h) h->next=NULL;\n" >src/ngx_x.c
 ci/linter/lint-nginx.sh src/ngx_x.c >out 2>&1 || { echo "FAIL: next on the line of the push was refused" >&2; cat out >&2; exit 1; }

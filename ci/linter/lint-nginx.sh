@@ -65,7 +65,8 @@ unset_next=$(awk '
     }
     FNR == 1 || FNR > start + 12 { finish() }
     function is_set() {
-        return var != "" && $0 ~ ("(^|[^A-Za-z0-9_>.])" var "[ \t]*->[ \t]*next[ \t]*=([^=].*)?NULL")
+        code = $0; gsub(/\/\*([^*]|\*+[^*\/])*\*+\//, "", code)
+        return var != "" && code ~ ("(^|[^A-Za-z0-9_>.])" var "[ \t]*->[ \t]*next[ \t]*=([^=].*)?NULL")
     }
     is_set() { var = "" }
     /NOLINT-nginx/ { next }
