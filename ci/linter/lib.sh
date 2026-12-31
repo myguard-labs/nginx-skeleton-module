@@ -55,28 +55,28 @@ lint_path_list() {
 
 # lint_files_into <array-name> <match-regex> [explicit files...]
 #
-# Keep paths NUL-delimited through discovery, and wait for the producer so a
-# failed Git command cannot look like an empty selection.
+# Keep paths NUL-delimited through discovery and check Git's status before
+# reading the list. read -d works with the dispatcher's Bash 4.3 floor.
 lint_files_into() {
     # shellcheck disable=SC2178  # a nameref to the caller's array, not a string
     local -n _lint_out="$1"; shift
     local match_re="$1"; shift
-    local fd pid file
-    local paths=()
-    exec {fd}< <(lint_path_list "$@")
-    pid=$!
-    mapfile -d '' -t paths <&"$fd"
-    exec {fd}<&-
-    wait "$pid" || die "file discovery failed"
+    local file list
+    list="$(mktemp)" || die "cannot create the file list"
+    if ! lint_path_list "$@" >"$list"; then
+        rm -- "$list"
+        die "file discovery failed"
+    fi
 
     _lint_out=()
-    for file in "${paths[@]}"; do
+    while IFS= read -r -d '' file; do
         if [[ "$file" =~ $match_re && ! "$file" =~ $LINT_EXCLUDE_RE && -f "$file" ]]; then
             # Some tools take file arguments without a -- separator.
             [[ "$file" != -* ]] || file="./$file"
             _lint_out+=("$file")
         fi
-    done
+    done < "$list"
+    rm -- "$list"
 }
 
 # In staged mode the check reads a copy of the index. The worktree may already have
