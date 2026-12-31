@@ -1,12 +1,13 @@
 # CI
 
-Two workflows start on their own, plus the weekly version bump. Everything else is
-a `workflow_call` file that both of them use, so no job exists twice.
+CI, CI Deep and the weekly version bump can start independently. They invoke
+reusable members through `workflow_call`.
 
 - **`ci.yml`, on a pull request:** quick checks of what the change touches, on nginx
-  mainline. A documentation change runs only the linters.
-- **`ci-deep.yml`, monthly and by hand:** everything slow, on every supported
-  server. Run it on a branch before a release or a risky merge:
+  mainline. A documentation change selects the lint job, including tooling
+  self-tests. Manual dispatch selects all PR checks.
+- **`ci-deep.yml`, monthly and by hand:** timed fuzzing, soaks, reports, and the
+  nginx mainline, nginx stable and Angie build matrix. To run it on a branch:
   `gh workflow run ci-deep.yml --ref BRANCH`, with `-f part=fuzz` for one part.
 
 | Workflow | Pull request | CI Deep |
@@ -25,7 +26,10 @@ a `workflow_call` file that both of them use, so no job exists twice.
 everything. Require only the check `gate` in branch protection: it is red when a
 selected job did not pass or did not run, and its name stays when jobs change.
 
-A failure is a red run plus an uploaded artifact. No chat notifications.
+Look in the failed job's log for the assertion. Runtime jobs upload hang
+evidence when they capture it. Fuzz jobs upload crash inputs on failure and
+retain any minimized corpus produced by completed targets during timed runs.
+See the [test guide](../ci/README.md) for the layer each result covers.
 
 ## Caching
 
@@ -130,14 +134,12 @@ describing the pool sub-allocations (`VALGRIND_MEMPOOL_ALLOC`/`_FREE`), which
 this module does not do. Treat Memcheck here as covering pool-lifetime bugs,
 not sub-allocation-lifetime bugs inside a live pool.
 
-**Helgrind here validates "no crash under a race detector," not multi-worker
-correctness.** `soak.sh --tool=helgrind` runs nginx with a single worker
-(`master_process off`), and HTTP request concurrency inside one worker's event
-loop does not create OS threads — Helgrind has no second thread to race
-against. It stays wired in (`ci-deep.yml`) so that the day this module gains
-real shared state (a shm zone, a counter, a cache) across actual threads or
-workers, the gate is already in place; until then, expect it to report
-"no errors" by construction, not as proof of thread-safety.
+**Helgrind runs a single nginx process.** Run the soak with `USE_HELGRIND=1`
+and pass the nginx binary as its first argument. The soak sets
+`master_process off`, so concurrent HTTP requests share one worker's event
+loop. For a threaded module, exercise the actual threads and the shared state
+they touch. For state shared across worker processes, use a separate
+multi-worker runtime test that asserts the state invariant.
 
 **The soak asserts both branches ran.** `soak.sh` fails unless it observed ≥1
 block *and* ≥1 pass. A soak that only checks "didn't crash" keeps passing after

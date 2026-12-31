@@ -25,6 +25,12 @@ if [ "$1" = -merge=1 ]; then
     [ -n "${MERGE_EMPTY:-}" ] || echo unit >"$3/unit"
     [ -z "${MERGE_CRASH:-}" ] || touch "${2#-artifact_prefix=}0123"
 fi
+if [[ "$1" == -max_total_time=* && "${CRASH_ON:-}" == "$(basename "$0") -max_total_time" ]]; then
+    for arg; do
+        [[ "$arg" != -artifact_prefix=* ]] || touch "${arg#-artifact_prefix=}0123"
+    done
+    exit 1
+fi
 [ -z "${CRASH_ON:-}" ] || ! grep -q -- "$CRASH_ON" <<<"$(basename "$0") $*"
 STUB
     chmod +x "$1"
@@ -69,8 +75,12 @@ touch fuzz.dict fuzz_b.dict
 want "dictionaries" 0 5
 grep -q 'fuzz_a .*-dict=fuzz.dict ' calls && grep -q 'fuzz_b .*-dict=fuzz_b.dict ' calls \
     || { echo "FAIL: wrong dictionary" >&2; cat calls >&2; exit 1; }
-CRASH_ON='fuzz_a -max_total_time' want "crash while fuzzing" 1 5
 [ "$(cat corpus-min/fuzz_a/*)" = unit ] || { echo "FAIL: the merged corpus was not kept" >&2; exit 1; }
+rm -rf corpus-min
+CRASH_ON='fuzz_a -max_total_time' want "one target crashes while another keeps its corpus" 1 5
+[ -f crash-fuzz_a-0123 ] && [ "$(cat corpus-min/fuzz_b/*)" = unit ] \
+    || { echo "FAIL: missing crash input or partial corpus" >&2; exit 1; }
+want "fuzzing after one target crashed" 0 5
 MERGE_EMPTY=1 want "a merge that kept nothing" 1 5
 [ "$(cat corpus-min/fuzz_a/*)" = unit ] || { echo "FAIL: an empty merge replaced the corpus" >&2; exit 1; }
 MERGE_CRASH=1 want "a crash in the merge" 1 5

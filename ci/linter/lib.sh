@@ -6,8 +6,7 @@
 #   lint_files_into <array> <regex> [files...]
 #                        what every wrapper calls: fill <array> with the files to
 #                        lint, or exit 2 if they could not be listed
-#   lint_files <regex>   the lister behind it, one path per line. Honours
-#                        LINT_MODE:
+#                        Honours LINT_MODE:
 #                          staged (default in the git hook) -- staged files only
 #                          all                              -- every tracked file
 #                        and an explicit file list passed in "$@" by run-all.sh.
@@ -44,38 +43,40 @@ need() {
 # select the same files.
 LINT_EXCLUDE_RE='^ci/fuzz/corpus/|^ci/fuzz/regressions/|(^|/)vendor/|(^|/)objs/|(^|/)\.build/|(^|/)node_modules/|(^|/)\.venv/'
 
-# lint_files <match-regex> [explicit files...]
-lint_files() {
-    local match_re="$1"; shift
-    local list
+lint_path_list() {
     if [ "$#" -gt 0 ]; then
-        list=$(printf '%s\n' "$@")
+        printf '%s\0' "$@"
     elif [ "${LINT_MODE:-all}" = "staged" ]; then
-        list=$(git diff --cached --name-only --diff-filter=ACMR) || die "git diff --cached failed"
+        git diff --cached --name-only -z --diff-filter=ACMR
     else
-        list=$(git ls-files) || die "git ls-files failed"
+        git ls-files -z
     fi
-    printf '%s\n' "$list" \
-        | grep -Ev "$LINT_EXCLUDE_RE" \
-        | grep -E "$match_re" \
-        | while read -r f; do [ -f "$f" ] && printf '%s\n' "$f"; done \
-        || true
 }
 
 # lint_files_into <array-name> <match-regex> [explicit files...]
 #
-# Wrappers must use this and not `mapfile -t FILES < <(lint_files ...)`. A
-# process substitution discards its producer's exit status, so a git that could
-# not list anything left FILES empty, and an empty FILES is the "nothing to
-# check" path: exit 0, reported as clean. The die in lint_files was reached and
-# only ended the subshell.
+# Keep paths NUL-delimited through discovery, and wait for the producer so a
+# failed Git command cannot look like an empty selection.
 lint_files_into() {
     # shellcheck disable=SC2178  # a nameref to the caller's array, not a string
     local -n _lint_out="$1"; shift
-    local list
-    list="$(lint_files "$@")" || die "file discovery failed"
+    local match_re="$1"; shift
+    local fd pid file
+    local paths=()
+    exec {fd}< <(lint_path_list "$@")
+    pid=$!
+    mapfile -d '' -t paths <&"$fd"
+    exec {fd}<&-
+    wait "$pid" || die "file discovery failed"
+
     _lint_out=()
-    [ -z "$list" ] || mapfile -t _lint_out <<<"$list"
+    for file in "${paths[@]}"; do
+        if [[ "$file" =~ $match_re && ! "$file" =~ $LINT_EXCLUDE_RE && -f "$file" ]]; then
+            # Some tools take file arguments without a -- separator.
+            [[ "$file" != -* ]] || file="./$file"
+            _lint_out+=("$file")
+        fi
+    done
 }
 
 # In staged mode the check reads a copy of the index. The worktree may already have

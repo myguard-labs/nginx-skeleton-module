@@ -139,6 +139,8 @@ linter README explains what each covers.
 ## CI
 
 What runs on a pull request and what runs monthly: [.github/CI.md](.github/CI.md).
+See [ci/README.md](ci/README.md) for the test layers, local commands and Rust
+adapter guidance.
 
 ## Adopting this standard in another module
 

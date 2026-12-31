@@ -10,7 +10,7 @@
 # reasoning.
 #
 # SCOPE: every tracked file. The vendored upstream test suite is already outside
-# lint_files' reach via LINT_EXCLUDE_RE, which is load-bearing here rather than
+# lint_files_into's reach via LINT_EXCLUDE_RE, which is load-bearing here rather than
 # incidental -- 95 of the 98 raw findings on this tree came from
 # ci/vendor/nginx-tests/, and none of them are misspellings. The directives
 # below are how you keep a deliberate example out of the findings: same line as

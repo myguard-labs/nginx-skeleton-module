@@ -589,6 +589,12 @@ gh run list -R <owner>/<module> --limit 20 \
 **Read the memory mirror first if the target is ours** — `index.md`, `issues.md`,
 `lessons.md`. A trap recorded there outranks anything you infer from the code.
 
+Record the implementation language, the production build entry point, the
+nginx hook and any language boundary. For a Rust engine or adapter, use the
+[Rust and FFI route](README.md#modules-with-a-rust-engine-or-ffi) in phases 2,
+3 and 5. Treat the C filenames and compiler commands below as examples of
+the same separation between a testable decision engine and the nginx adapter.
+
 ### Record `POOL_OWNED` now — it binds every later step
 
 The `origin` URL decides whether this target may use a self-hosted pool at all.
@@ -1389,6 +1395,12 @@ version **and sha256** pins — tarballs verified by digest, not version string)
 `.github/scripts/release-keys/`, `.github/actions/build-cache/`, and the tooling
 tests in `ci/tests/tools/`, which `lint.yml` runs.
 
+Port `ci/tools/versions-env.sh` with the Actions loader so local builds and CI
+validate pin syntax with the same rule before consuming the file. Pair the
+server executable with the module from that build in load checks. In a project
+with production and test variants, verify the production pair separately and
+assert a production-specific result, such as refusal of a test-only directive.
+
 **The digest in `versions.env` is only as good as the moment it was taken.** It proves
 that a later build gets the bytes the bump saw. `fetch-verify.sh` therefore checks the
 upstream signature against a key committed in `release-keys/` before `bump.yml` may
@@ -1675,6 +1687,10 @@ proves nothing about the target.
   the table the fuzzer ever reaches.
 
 **The PR lane only replays** (step 14); timed fuzzing is on `ci-deep.yml`.
+
+Document the executable, seed directory and one-input replay command for each
+target. In timed runs, keep any completed targets' minimized corpus when
+another target fails, alongside the crash inputs. Keep the failed job red.
 
 **Acceptance is conditional:** with a reachable seam, the fuzz target builds and
 links the target's real `*_scan.c`, by grep, and the target-derived corpus and
