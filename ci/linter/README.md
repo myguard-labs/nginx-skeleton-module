@@ -32,6 +32,10 @@ finding shellcheck could have named in two seconds. Every script is standalone;
 | `selftest.sh` | — | negative controls for the gate itself; run before the linters in `lint.yml`. Includes the set-equality control: every checker is named in `lint.yml`'s `LINT_ONLY` |
 | `fixtures/policy/` | — | trees the policy checks must go RED on — the known bypasses, the runner-label and step-ordering cases, and the four ways a `secrets:` declaration goes wrong; `clean/` and the `-ok` trees must stay GREEN |
 
+`--staged` selects changed paths from the index. The workflow policy checks read
+an index snapshot. The file linters read the working-tree copies of those paths,
+so stage the content you intend to commit before running the hook.
+
 Rule config lives at the repo root so editors and these scripts agree:
 `.yamllint` (workflow-shaped YAML), `.perlcriticrc` (Test::Nginx-shaped Perl).
 Both carry the reason for every relaxation; read them before adding another.

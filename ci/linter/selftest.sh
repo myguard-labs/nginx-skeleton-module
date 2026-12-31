@@ -306,9 +306,8 @@ else
 fi
 
 # DISCOVERY CONTROLS. A git that cannot list files must be "could not run" (2) in
-# every wrapper. `mapfile -t FILES < <(lint_files ...)` threw that status away:
-# FILES came back empty, and empty means "nothing to check", exit 0. The stub
-# still answers rev-parse, which the wrappers need to find lib.sh.
+# every wrapper. The stub still answers rev-parse, which the wrappers need to
+# find lib.sh.
 nogit="$(mktemp -d "${TMPDIR:-/tmp}/lint-nogit.XXXXXX")" || exit 2
 cat > "$nogit/git" <<'STUB'
 #!/usr/bin/env bash
@@ -368,6 +367,35 @@ touch "$hookroot/.pre-commit-config.yaml"
 case_ 2 "commit hook: an untracked .pre-commit-config.yaml blocks" hook_
 git -C "$hookroot" add .pre-commit-config.yaml
 case_ 0 "commit hook: passes once the config is there" hook_
+
+# Git normally quotes non-ASCII and newline bytes. Verify the wrapper passes
+# the original paths to ShellCheck and skips vendored shell files.
+first=$'check \u00e9.sh'
+second=$'second\nnewline.sh'
+dash='-check.sh'
+mkdir "$hookroot/vendor"
+touch "$hookroot/$first" "$hookroot/$second" "$hookroot/$dash" "$hookroot/vendor/excluded.sh"
+git -C "$hookroot" add -- "$dash" "$first" "$second" vendor/excluded.sh || exit 2
+cp "$ROOT"/ci/linter/{lib.sh,run-all.sh,lint-sh.sh} "$hookroot/ci/linter/" || exit 2
+cat > "$hookroot/bin/shellcheck" <<'STUB'
+#!/usr/bin/env bash
+shift 3 # -S warning -x
+[[ "$#" -eq 3 && "$1" == "./$DASH" && "$2" == "$FIRST" && "$3" == "$SECOND" ]]
+STUB
+chmod +x "$hookroot/bin/shellcheck"
+# The empty-selection path also exits 0, so require evidence the tool ran.
+# shellcheck disable=SC2329 # called through case_
+path_check_() {
+    local mode="$1" out; shift
+    out="$(cd "$hookroot" && FIRST="$first" SECOND="$second" DASH="$dash" LINT_MODE="$mode" \
+        LINT_ONLY=sh PATH="$hookroot/bin:$PATH" "$@")" || return 1
+    grep -qx 'lint-sh: 3 file(s)' <<<"$out"
+}
+case_ 0 "lint: tracked paths reach ShellCheck intact" path_check_ all ci/linter/run-all.sh
+case_ 0 "lint: explicit paths reach ShellCheck intact" \
+    path_check_ all ci/linter/run-all.sh "$dash" "$first" "$second"
+case_ 0 "commit hook: staged paths reach ShellCheck intact" \
+    path_check_ all bash "$ROOT/.githooks/pre-commit"
 rm -rf "${hookroot:?}"
 
 # --staged judges the commit, not the worktree: here the index has a second trigger.
@@ -396,7 +424,7 @@ case_ 0 "lint-spelling is dispatched by run-all.sh" \
 # PROMPT.md carrying a deliberate gap is a 2100-line near-duplicate of the real
 # spec, and the next person to edit the real one would have to remember to
 # leave the broken copy broken. The generated pair is small enough to read.
-promptroot="$(mktemp -d "${TMPDIR:-/tmp}/lint-prompt.XXXXXX")"
+promptroot="$(mktemp -d "${TMPDIR:-/tmp}/lint-prompt.XXXXXX")" || exit 2
 # Trapped, not merely rm'd at the end of the block: a case_ failure or a Ctrl-C
 # before the cleanup line leaves the generated tree in TMPDIR forever. One trap
 # covers both temp roots this file makes -- `trap ... EXIT` REPLACES any earlier
@@ -412,6 +440,10 @@ printf '## 1 — First\n## 2 — Second\n## 3 — Third\n' > "$promptroot/ci/PRO
 
 # Dangling: cites a step above the last one defined.
 printf 'See step 9 for details.\n' > "$promptroot/README.md"
+# A scratch directory can be inside another repository. Give this fixture its
+# own index so the checker always discovers its README.
+git -C "$promptroot" init -q || exit 2
+git -C "$promptroot" add -- README.md || exit 2
 case_ 1 "prompt-steps: a citation above the last step is a finding" \
     env PROMPT_STEPS_ROOT="$promptroot" \
     python3 ci/linter/lint-prompt-steps.py

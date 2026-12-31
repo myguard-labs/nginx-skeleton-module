@@ -1,4 +1,4 @@
-# sync-sha: c14c94974dcda20e85f00c3362e6e939a2a19eeccac817955d38ab877e863ae9
+# sync-sha: 51dd52369a79853d5dd8b326acb6899b9590e61cf40ed3f3cb3a188dca8323d6
 name: Fuzzing
 
 # CI calls this for source changes: replay the known crashes and the corpus.
@@ -70,9 +70,10 @@ jobs:
           retention-days: 30
 
       - name: Upload the minimized corpus
-        if: ${{ inputs.fuzz_seconds > 0 }}
+        if: ${{ !cancelled() && inputs.fuzz_seconds > 0 }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-corpus
           path: ci/fuzz/corpus-min
+          if-no-files-found: ignore
           retention-days: 30
