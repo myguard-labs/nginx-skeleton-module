@@ -6,12 +6,12 @@
  *
  * Two stages, both bounded and allocation-free:
  *
- *   1. normalize: percent-decode with nginx's REAL ngx_unescape_uri() and
- *      lowercase, into a fixed stack buffer. Using the production decoder (not
+ *   1. decode escapes with nginx's real ngx_unescape_uri() into a fixed stack
+ *      buffer when needed. Using the production decoder (not
  *      a hand-rolled one) means the bytes we match are exactly the bytes nginx
  *      would act on -- a decoder that disagrees with nginx's is a bypass.
  *
- *   2. match: a plain substring pass over a compiled rule table.
+ *   2. match: a case-insensitive substring pass over a compiled rule table.
  *
  * The table below matches a single placeholder marker ("SKEL-MARKER"). It is
  * NOT meant to be useful on its own -- replace it with your module's real
@@ -56,7 +56,7 @@ static const ngx_http_skel_rule_t  ngx_http_skel_rules[] = {
     (sizeof(ngx_http_skel_rules) / sizeof(ngx_http_skel_rules[0]))
 
 
-static size_t ngx_http_skel_normalize(u_char *dst, u_char *src, size_t len);
+static size_t ngx_http_skel_decode(u_char *dst, u_char *src, size_t len);
 static ngx_int_t ngx_http_skel_match(u_char *buf, size_t n);
 
 
@@ -93,7 +93,7 @@ ngx_http_skel_scan_rules_valid(void)
 
 
 /*
- * Match a table rule inside an ALREADY-DECODED, already-lowercased buffer.
+ * Match a table rule case-insensitively inside an already-decoded buffer.
  * Shared by the single-shot scan (which decodes first) and the streaming seam
  * (which decodes once and matches the decoded bytes directly, so a rule is
  * never re-decoded from a different escape state on either side of a seam).
@@ -154,14 +154,18 @@ ngx_http_skel_scan(u_char *data, size_t len)
         len = NGX_HTTP_SKEL_SCAN_MAX;
     }
 
-    n = ngx_http_skel_normalize(buf, data, len);
+    if (ngx_strlchr(data, data + len, '%') == NULL) {
+        return ngx_http_skel_match(data, len);
+    }
+
+    n = ngx_http_skel_decode(buf, data, len);
 
     return ngx_http_skel_match(buf, n);
 }
 
 
 /*
- * Percent-decode + lowercase src into dst; returns the decoded length.
+ * Percent-decode src into dst and return the decoded length.
  *
  * dst must have room for `len` bytes: ngx_unescape_uri() only ever shrinks
  * (3 bytes "%41" -> 1 byte "A"), so the decoded form cannot exceed the input.
@@ -172,22 +176,16 @@ ngx_http_skel_scan(u_char *data, size_t len)
  * type nginx uses for args).
  */
 static size_t
-ngx_http_skel_normalize(u_char *dst, u_char *src, size_t len)
+ngx_http_skel_decode(u_char *dst, u_char *src, size_t len)
 {
-    u_char  *d, *s, *end;
+    u_char  *d, *s;
 
     d = dst;
     s = src;
 
     ngx_unescape_uri(&d, &s, len, 0);
 
-    end = d;
-
-    for (d = dst; d < end; d++) {
-        *d = ngx_tolower(*d);
-    }
-
-    return (size_t) (end - dst);
+    return (size_t) (d - dst);
 }
 
 
@@ -254,9 +252,9 @@ ngx_http_skel_partial_escape(const u_char *data, size_t len)
 ngx_int_t
 ngx_http_skel_scan_piece(ngx_http_skel_stream_t *st, u_char *data, size_t len)
 {
-    u_char  raw[NGX_HTTP_SKEL_HOLD_MAX + NGX_HTTP_SKEL_SCAN_MAX];
-    u_char  dec[NGX_HTTP_SKEL_SCAN_MAX];
+    u_char  raw[NGX_HTTP_SKEL_SCAN_MAX];
     u_char  seam[(NGX_HTTP_SKEL_MAX_RULE_LEN - 1) + NGX_HTTP_SKEL_SCAN_MAX];
+    u_char  *window;
     size_t  raw_len, hold_next, decodable, ndec, chunk, seam_len, keep;
     ngx_int_t  rc;
 
@@ -277,18 +275,18 @@ ngx_http_skel_scan_piece(ngx_http_skel_stream_t *st, u_char *data, size_t len)
     while (len > 0) {
 
         raw_len = st->hold_len;
-        if (raw_len) {
-            ngx_memcpy(raw, st->hold, raw_len);
-        }
 
-        /* Cap the slice so hold + slice never exceeds the decode buffer:
-         * decoding only shrinks, so dec[NGX_HTTP_SKEL_SCAN_MAX] then always
-         * holds the result. */
+        /* Leave room for the previous decoded tail in the match buffer. */
         chunk = len;
         if (chunk > NGX_HTTP_SKEL_SCAN_MAX - raw_len) {
             chunk = NGX_HTTP_SKEL_SCAN_MAX - raw_len;
         }
-        ngx_memcpy(raw + raw_len, data, chunk);
+        window = data;
+        if (raw_len) {
+            ngx_memcpy(raw, st->hold, raw_len);
+            ngx_memcpy(raw + raw_len, data, chunk);
+            window = raw;
+        }
         raw_len += chunk;
 
         data += chunk;
@@ -303,7 +301,7 @@ ngx_http_skel_scan_piece(ngx_http_skel_stream_t *st, u_char *data, size_t len)
          * ngx_http_skel_stream_final(), which decodes and matches any escape
          * still held after the last piece.
          */
-        hold_next = ngx_http_skel_partial_escape(raw, raw_len);
+        hold_next = ngx_http_skel_partial_escape(window, raw_len);
 
         /*
          * hold_next may equal raw_len (a tiny slice that is ENTIRELY an open
@@ -316,15 +314,10 @@ ngx_http_skel_scan_piece(ngx_http_skel_stream_t *st, u_char *data, size_t len)
 
         st->hold_len = hold_next;
         if (hold_next) {
-            ngx_memcpy(st->hold, raw + decodable, hold_next);
+            ngx_memcpy(st->hold, window + decodable, hold_next);
         }
 
         if (decodable == 0) {
-            continue;
-        }
-
-        ndec = ngx_http_skel_normalize(dec, raw, decodable);
-        if (ndec == 0) {
             continue;
         }
 
@@ -342,7 +335,10 @@ ngx_http_skel_scan_piece(ngx_http_skel_stream_t *st, u_char *data, size_t len)
         if (seam_len) {
             ngx_memcpy(seam, st->tail, seam_len);
         }
-        ngx_memcpy(seam + seam_len, dec, ndec);
+        ndec = ngx_http_skel_decode(seam + seam_len, window, decodable);
+        if (ndec == 0) {
+            continue;
+        }
         seam_len += ndec;
 
         rc = ngx_http_skel_match(seam, seam_len);
@@ -383,7 +379,7 @@ ngx_http_skel_stream_final(ngx_http_skel_stream_t *st)
         return NGX_HTTP_SKEL_CLEAN;
     }
 
-    ndec = ngx_http_skel_normalize(dec, st->hold, st->hold_len);
+    ndec = ngx_http_skel_decode(dec, st->hold, st->hold_len);
     st->hold_len = 0;
 
     if (ndec == 0) {
