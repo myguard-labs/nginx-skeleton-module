@@ -125,8 +125,9 @@ scan_split(const u_char *s, size_t len, size_t at)
      * like it is in the code under test.
      */
     if (at > sizeof(a) || len < at || len - at > sizeof(b)) {
-        fprintf(stderr, "scan_split: input of %zu split at %zu does not fit "
-                        "the %zu-byte halves\n", len, at, sizeof(a));
+        (void) fprintf(stderr,
+                       "scan_split: input of %zu split at %zu does not fit "
+                       "the %zu-byte halves\n", len, at, sizeof(a));
         abort();
     }
 
@@ -157,6 +158,8 @@ scan_split(const u_char *s, size_t len, size_t at)
 static void
 case_baseline(void)
 {
+    u_char  counted[] = "plain\0SKEL-MARKER";
+
     check(ngx_http_skel_scan(NULL, 0) == NGX_HTTP_SKEL_CLEAN,
           "(NULL, 0) is clean, not a crash");
     check(scan_str("") == NGX_HTTP_SKEL_CLEAN, "empty input is clean");
@@ -164,6 +167,8 @@ case_baseline(void)
           "benign input is clean");
     check(scan_str("xx skel-marker xx") == NGX_HTTP_SKEL_MATCH,
           "plain marker matches");
+    check(ngx_http_skel_scan(counted, sizeof(counted) - 1)
+          == NGX_HTTP_SKEL_MATCH, "counted input is scanned past embedded NUL");
 }
 
 
@@ -176,7 +181,7 @@ static void
 case_normalize(void)
 {
     check(scan_str("SKEL-MARKER") == NGX_HTTP_SKEL_MATCH,
-          "uppercase marker matches (lowercased before match)");
+          "uppercase marker matches case-insensitively");
     check(scan_str("MiXeD skEl-MaRkEr") == NGX_HTTP_SKEL_MATCH,
           "mixed-case marker matches");
     check(scan_str("%73kel-marker") == NGX_HTTP_SKEL_MATCH,
@@ -247,6 +252,7 @@ case_split_invariance(void)
     static const char *const  inputs[] = {
         "xx skel-marker xx",             /* plain, split anywhere */
         "xx %73kel-marker xx",           /* escape before the marker */
+        "xx %53KeL-MaRkEr xx",           /* case folding across splits */
         "xx skel-marke%72 xx",           /* escape inside the marker */
         "xx skel-marke%72",              /* escape at the very end (needs the
                                           * stream_final() flush) */
@@ -276,9 +282,9 @@ case_split_invariance(void)
             }
         }
 
-        snprintf(label, sizeof(label),
-                 "every split of \"%s\" agrees with the whole-buffer verdict",
-                 inputs[i]);
+        (void) snprintf(label, sizeof(label),
+                        "every split of \"%s\" agrees with the whole-buffer "
+                        "verdict", inputs[i]);
         check(!bad, label);
     }
 }
